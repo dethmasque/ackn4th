@@ -114,7 +114,8 @@ change exists and compiles; none is proven on Windows until the CI gate runs.
 - Everything marked VERIFY needs a non-elevated Windows 10/11 run.
 - **Dependencies**: no network here, so `govulncheck` was not run locally.
   CI runs `govulncheck@v1.9.0` and `staticcheck` on Linux; keep that job
-  green and required. `go.sum` is committed.
+  green and required. `go.sum` is committed. When it fails, see
+  [Fixing Go vulnerabilities](go-vulnerabilities.md).
 - `internal/provider/*` (MCP bridge authentication and CLI argument
   construction) got a skim, not a line-by-line audit.
 

@@ -4,7 +4,7 @@
 
 Everything needed to build, try and test ackn4th lives in the repo. Nothing
 touches a normal install: the dev sandbox here keeps its own config, logins
-and data. You need Go 1.27.3+ and [just](https://github.com/casey/just).
+and data. You need Go 1.27.4+ and [just](https://github.com/casey/just).
 `just build` builds for the machine you're on, and that binary works as an
 install by itself. The recipes run in bash (on Windows, Git Bash's). CI
 (`.github/workflows/ci.yml`) runs the checks on macOS, Linux and Windows.
