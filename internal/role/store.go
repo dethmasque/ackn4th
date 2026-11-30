@@ -56,7 +56,7 @@ func Builtin(name string) (*Role, bool) {
 // Validate checks a role before it is saved, beyond what Parse checks.
 func Validate(r *Role) error {
 	if !validName.MatchString(r.Name) {
-		return fmt.Errorf("invalid role name %q: use lower_snake_case, starting with a letter", r.Name)
+		return errors.New(nameError(r.Name))
 	}
 	if slices.Contains(reserved, r.Name) {
 		return fmt.Errorf("%q is reserved for a command: pick another name", r.Name)
@@ -122,8 +122,26 @@ func (s Store) SaveFile(data []byte, source string, overwrite bool) (*Role, stri
 	if err := Validate(r); err != nil {
 		return nil, "", fmt.Errorf("%s: %w", source, err)
 	}
-	p, err := s.write(r.Name, bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), overwrite)
+	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	if r.Renamed != "" {
+		data = renameFront(data, r.Renamed, r.Name)
+	}
+	p, err := s.write(r.Name, data, overwrite)
 	return r, p, err
+}
+
+// renameFront rewrites the front matter's name: line from old to name, so
+// the saved file says what ackn4th calls it. Anything else is kept as is.
+func renameFront(data []byte, old, name string) []byte {
+	re := regexp.MustCompile(`(?m)^(name:[ \t]*)(["']?)` + regexp.QuoteMeta(old) + `(["']?)([ \t]*(?:#.*)?)$`)
+	done := false
+	return re.ReplaceAllFunc(data, func(m []byte) []byte {
+		if done {
+			return m
+		}
+		done = true
+		return re.ReplaceAll(m, []byte("${1}${2}"+name+"${3}${4}"))
+	})
 }
 
 func (s Store) write(name string, data []byte, overwrite bool) (string, error) {

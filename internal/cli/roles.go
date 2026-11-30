@@ -416,11 +416,25 @@ func roleImportCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "import <file|url>...",
 		Short: "Import role files from paths or https URLs",
-		Long: `Copy role files into <config>/roles/. Each is a Markdown file with YAML
-front matter, like ` + "`ackn4th roles add`" + ` writes (the format:
-https://github.com/dethmasque/ackn4th/blob/main/roles/README.md). Its name
-comes from the front matter, and it is checked before anything is saved. A GitHub file page
-(github.com/…/blob/…) is read from its raw form.
+		Long: `Copy role files into <config>/roles/. Its name comes from the file, and it
+is checked before anything is saved. A GitHub file page (github.com/…/blob/…)
+is read from its raw form.
+
+A role file is YAML settings between two "---" lines at the top, then the
+role's instructions in Markdown:
+
+  ---
+  name: game_designer # required, snake_case (kebab-case is converted)
+  title: Game Designer # optional, shown in lists
+  summary: Designs levels. # optional, one line
+  skills: [level design] # optional labels
+  writable: ["design/**"] # optional, may change; omit: read-only
+  ---
+  You design the game's levels… (required: the agent's instructions)
+
+The full reference is under "The file format" in
+https://github.com/dethmasque/ackn4th/blob/main/roles/README.md, and
+` + "`ackn4th roles add <name>`" + ` writes a valid file to start from.
 
 An imported role is instructions your agents will follow: read it first.`,
 		Example: `  ackn4th roles import ./game_designer.md
@@ -449,8 +463,11 @@ An imported role is instructions your agents will follow: read it first.`,
 					continue
 				}
 				note := ""
+				if r.Renamed != "" {
+					note = ", renamed from " + r.Renamed + ": role names are snake_case"
+				}
 				if _, ok := role.Builtin(r.Name); ok {
-					note = ", overriding the built-in"
+					note += ", overriding the built-in"
 				}
 				a.term.Println(a.term.Green("✓ "), "imported ", a.term.Lime(r.Name), a.term.Gray(" ("+path+note+")"))
 			}
