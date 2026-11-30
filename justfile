@@ -133,7 +133,7 @@ container *args:
 # Run the tests on Linux in a container, under the ackn4th container's restrictions
 test-linux:
     printf '%s\n' \
-        'FROM golang:1.27.3-bookworm@sha256:d9b6a1beb9474adc2a1ce842573639b44b2a0dd49b6669f51d3821baf9ec37c9' \
+        'FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34' \
         'RUN sed -i -e "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/20261101T000000Z|" -e "s|http://deb.debian.org/debian|http://snapshot.debian.org/archive/debian/20261101T000000Z|" /etc/apt/sources.list.d/debian.sources && apt-get -o Acquire::Check-Valid-Until=false update -qq && apt-get install -y -qq bubblewrap=0.8.0-2+deb12u1 >/dev/null && useradd -m t' \
         | docker build -q -t ackn4th-linuxtest - >/dev/null
     docker run --rm --user t --security-opt seccomp=unconfined --security-opt apparmor=unconfined \

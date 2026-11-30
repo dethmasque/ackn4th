@@ -119,7 +119,7 @@ curl -fsSLO "$url/ackn4th_linux_$arch.rpm" && sudo dnf install "./ackn4th_linux_
 curl -fsSLO "$url/ackn4th_linux_$arch.apk" && sudo apk add --allow-untrusted "./ackn4th_linux_$arch.apk"   # Alpine
 ```
 
-**With Go** (1.27.3 or later), on any OS:
+**With Go** (1.27.4 or later), on any OS:
 
 ```sh
 go install github.com/dethmasque/ackn4th/cmd/ackn4th@v0.1.0
@@ -259,6 +259,7 @@ Each topic lives next to the code it describes:
 | Running in a container | [container/README.md](container/README.md) | `container/` |
 | Developing: build, test, the dev sandbox | [sandbox/README.md](sandbox/README.md) | `justfile`, `sandbox/` |
 | Packaging and releasing | [packaging/README.md](packaging/README.md) | `packaging/` |
+| Fixing Go vulnerabilities (govulncheck) | [docs/security/go-vulnerabilities.md](docs/security/go-vulnerabilities.md) | `go.mod`, `container/Dockerfile`, `justfile` |
 
 The rest of the tree:
 
