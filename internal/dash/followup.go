@@ -2,8 +2,8 @@ package dash
 
 import "github.com/dethmasque/ackn4th/internal/task"
 
-// Follow-ups: a, on a task that isn't running, asks its team for more
-// work. On a running task, a messages the team instead, without stopping
+// Follow-ups: `a`, on a task that isn't running, asks its team for more
+// work. On a running task, `a` messages the team instead, without stopping
 // it. The same agents continue with their conversations and the
 // workspace; every agent gets the prompt, and all must declare done again.
 // The new-task form, in follow-up mode, takes the prompt and lets each

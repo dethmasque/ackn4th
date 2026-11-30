@@ -802,12 +802,12 @@ func messageTeamCmd(a *app) *cobra.Command {
 		Use:     "message-team <task> [message]",
 		GroupID: "tasks",
 		Aliases: []string{"message", "msg"},
-		Short:   "Message a running task's team without stopping it",
+		Short:   "Message a running task's team without stopping their work",
 		Long: `Send a message to the agents of a running task. The task keeps running:
 each agent gets the message with its next request to its model, as soon
 as its current step (a reply, or a command such as a test run) finishes,
 ahead of anything a teammate sent. A team that had agreed
-it was done has to agree again once the message has been read.
+the task was done has to again once the message has been read.
 
 --to sends it to one role instead of everyone. To change a task that has
 finished, use follow-up.`,

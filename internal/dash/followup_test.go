@@ -110,7 +110,7 @@ func TestFollowUpChangesTheTeam(t *testing.T) {
 
 type messageCall struct{ id, to, text string }
 
-// a on a running task messages its team, without stopping it.
+// `a` on a running task messages its team, without stopping it.
 func TestMessageDialog(t *testing.T) {
 	var launched []NewTask
 	var sent []messageCall
