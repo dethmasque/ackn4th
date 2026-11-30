@@ -111,7 +111,7 @@ address after them), in handoffs, details and the activity log.
 | `f` | follow new activity on / off |
 | `s` | stop the task (it saves state; resume any time) |
 | `r` | resume a stopped task in the background |
-| `a` | on a running task: message its team without stopping it (start with `@role` for one agent). Otherwise a follow-up: give a task that isn't running more work, and optionally other roles, models or efforts for its agents (the same agents continue; all must declare done again) |
+| `a` | on a running task: message its team without stopping it (start with `@role <role_name>` to message all agents with that role). Otherwise a follow-up: give a task that isn't running more work, and optionally other roles, models or efforts for its agents (the same agents continue; all must declare done again) |
 | `x` | delete a task's records (its workspace files stay) |
 | `n` | new task |
 | `p` | providers: see which are ready, sign in or out |

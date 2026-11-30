@@ -809,8 +809,8 @@ as its current step (a reply, or a command such as a test run) finishes,
 ahead of anything a teammate sent. A team that had agreed
 the task was done has to again once the message has been read.
 
---to sends it to one role instead of everyone. To change a task that has
-finished, use follow-up.`,
+--to sends the message to all agents with the provided role instead of 
+everyone. To change a task that has finished, use follow-up.`,
 		Example: `  ackn4th message-team k3f9qz "Use the existing logger, not fmt.Println"
   ackn4th message-team k3f9qz --to code_reviewer "Check the migration too"`,
 		Args: upTo(2, "<task> [message]"),

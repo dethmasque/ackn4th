@@ -821,8 +821,8 @@ func (f *form) launch() tea.Cmd {
 	}
 }
 
-// send sends the message to the running team. A first word of @role
-// addresses that agent only.
+// send sends the message to the running team. Prefixing the message with
+// `@role <role_name>` addresses agents with that role only.
 func (f *form) send() tea.Cmd {
 	text, to := strings.TrimSpace(f.prompt.String()), "all"
 	if rest, ok := strings.CutPrefix(text, "@"); ok {
@@ -918,7 +918,7 @@ func (f *form) render(m *model, w, maxH int) string {
 	if f.prompt.String() == "" && !focused("prompt", 0) {
 		plines = []string{pFaint("Describe the task, e.g. “Add rate limiting to the API, with tests”")}
 		if f.message {
-			plines = []string{pFaint("e.g. “Use the existing logger” · start with @role for one agent")}
+			plines = []string{pFaint("e.g. “Use the existing logger” · start with @role <role_name> to message all agents with a given role")}
 		}
 	}
 	budget := maxH - 2
