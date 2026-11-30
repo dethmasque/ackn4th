@@ -30,6 +30,7 @@ import (
 
 	"github.com/dethmasque/ackn4th/internal/event"
 	"github.com/dethmasque/ackn4th/internal/provider"
+	"github.com/dethmasque/ackn4th/internal/tools"
 )
 
 // Status is a task's lifecycle state.
@@ -186,6 +187,20 @@ func (t *Task) Parallel() bool { return t.Mode == ModeParallel && len(t.Agents) 
 
 // Solo reports whether the task has a single agent.
 func (t *Task) Solo() bool { return len(t.Agents) == 1 }
+
+// Roles lists the agents' roles, in team order.
+func (t *Task) Roles() []string {
+	roles := make([]string, len(t.Agents))
+	for i, a := range t.Agents {
+		roles[i] = a.Role
+	}
+	return roles
+}
+
+// Addresses reports whether a message to `to` reaches any agent: one
+// of t's roles, or all/everyone. Callers word the error for their own
+// interface, so they hint with Roles.
+func (t *Task) Addresses(to string) bool { return len(tools.Targets(t.Roles(), to)) > 0 }
 
 // CacheGroups splits the team (0-based agent indexes) into groups that
 // can share one cached prompt prefix: same provider, model and effort.

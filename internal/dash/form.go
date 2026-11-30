@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/dethmasque/ackn4th/internal/task"
-	"github.com/dethmasque/ackn4th/internal/tools"
 )
 
 // NewTask is what the new-task form asks the host to start.
@@ -829,12 +828,8 @@ func (f *form) send() tea.Cmd {
 	if rest, ok := strings.CutPrefix(text, "@"); ok {
 		role, body, _ := strings.Cut(rest, " ")
 		to, text = role, strings.TrimSpace(body)
-		var roles []string
-		for _, a := range f.team.Agents {
-			roles = append(roles, a.Role)
-		}
-		if len(tools.Targets(roles, to)) == 0 {
-			f.err = fmt.Sprintf("no %q agent: use @%s, or no @ for everyone", to, strings.Join(roles, ", @"))
+		if !f.team.Addresses(to) {
+			f.err = fmt.Sprintf("no %q agent: use @%s, or no @ for everyone", to, strings.Join(f.team.Roles(), ", @"))
 			return nil
 		}
 	}

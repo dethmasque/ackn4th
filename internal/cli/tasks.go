@@ -22,7 +22,6 @@ import (
 	"github.com/dethmasque/ackn4th/internal/provider/claudecode"
 	"github.com/dethmasque/ackn4th/internal/provider/openai"
 	"github.com/dethmasque/ackn4th/internal/task"
-	"github.com/dethmasque/ackn4th/internal/tools"
 	"github.com/dethmasque/ackn4th/internal/ui"
 	"github.com/dethmasque/ackn4th/internal/workspace"
 )
@@ -853,12 +852,8 @@ func checkRecipient(tk *task.Task, to string) error {
 	if strings.TrimSpace(to) == "" {
 		return nil
 	}
-	var roles []string
-	for _, a := range tk.Agents {
-		roles = append(roles, a.Role)
-	}
-	if len(tools.Targets(roles, to)) == 0 {
-		return fmt.Errorf("task %s has no %q agent: use one of %s, or all", tk.Label(), to, strings.Join(roles, ", "))
+	if !tk.Addresses(to) {
+		return fmt.Errorf("task %s has no %q agent: use one of %s, or all", tk.Label(), to, strings.Join(tk.Roles(), ", "))
 	}
 	return nil
 }
