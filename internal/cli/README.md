@@ -31,6 +31,9 @@ elsewhere.
 | `trust [dir]` / `trust --list` / `untrust [dir]` | Manage the directories agents may work in |
 | `roles [name]` | List [roles](../../roles/README.md) or show one |
 | `roles add <name>` / `roles edit <name>` / `roles import <file\|url>…` / `roles remove <name>` | Write your own roles, edit any (an edited built-in becomes yours), import role files, or remove yours ([roles](../../roles/README.md#your-own-roles)) |
+| `skills [name]` | List your [skills](../skill/README.md) and the roles using each, or show one |
+| `skills import <file\|url>…` / `skills add <name>` / `skills edit <name>` / `skills remove <name>` | Copy skill files into your library (never re-fetched), write or edit one, or remove one ([skills](../skill/README.md#the-library)) |
+| `skills attach <skill> <role>…` / `skills detach <skill> <role>…` | Give roles a skill for good, or take it off ([skills](../skill/README.md#attached-to-a-role-for-good)) |
 | `config` / `config init` | Show the effective [config](../config/README.md) / write defaults |
 | `spend` | Estimated spending today and this month, in all and by provider, beside the [caps](../task/README.md#spending-caps) |
 | `voice on\|off\|install\|uninstall\|test\|status\|list` | The dashboard's [voice](../voice/README.md) |

@@ -12,6 +12,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/event"
 	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/role"
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/internal/spend"
 	"github.com/dethmasque/ackn4th/internal/tools"
 )
@@ -22,8 +23,11 @@ type ProviderFactory func(spec AgentSpec) (provider.Provider, error)
 
 // Runner drives a task's agents: in turn, or in parallel rounds.
 type Runner struct {
-	Store        *Store
-	Roles        *role.Registry
+	Store *Store
+	Roles *role.Registry
+	// Skills is the person's skill library, read at every start so edits
+	// reach the next run. Its zero value is an empty library.
+	Skills       skill.Library
 	NewProvider  ProviderFactory
 	AllowedRoots []string
 	MaxSteps     int

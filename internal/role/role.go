@@ -6,7 +6,8 @@
 //	name: backend_dev
 //	title: Backend Developer
 //	summary: One line shown in `ackn4th roles`.
-//	skills: [Go, SQL, API design]
+//	expertise: [Go, SQL, API design]   # labels for people; agents don't see them
+//	skills: [go-style]      # skills from the library, for every agent in the role
 //	writable: ["**"]        # globs the role may modify; omit for read-only
 //	---
 //	The body is the role's system prompt.
@@ -29,18 +30,26 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/roles"
 )
 
 // Role is one agent persona and its permissions.
 type Role struct {
-	Name     string   `yaml:"name"`
-	Title    string   `yaml:"title"`
-	Summary  string   `yaml:"summary"`
+	Name    string `yaml:"name"`
+	Title   string `yaml:"title"`
+	Summary string `yaml:"summary"`
+	// Expertise is labels for what the role is good at, shown to people.
+	Expertise []string `yaml:"expertise"`
+	// Skills names skills in the user's library (kebab-case): every agent
+	// playing the role follows them. The runner reads them at each start.
 	Skills   []string `yaml:"skills"`
 	Writable []string `yaml:"writable"`
 	Prompt   string   `yaml:"-"`
 	Source   string   `yaml:"-"`
+	// Labels lists entries of skills: that aren't skill names (Go, level
+	// design), moved to Expertise: skills: used to hold the labels.
+	Labels []string `yaml:"-"`
 	// Renamed is the name as the file wrote it, when Parse changed it:
 	// kebab-case (code-reviewer) becomes snake_case (code_reviewer).
 	Renamed string `yaml:"-"`
@@ -102,6 +111,22 @@ func Parse(data []byte, source string) (*Role, error) {
 	if r.Title == "" {
 		r.Title = r.Name
 	}
+	// skills: once held labels, which are now expertise:. A skill name is
+	// kebab-case; anything else (Go, level design) is still a label.
+	var skills []string
+	for _, s := range r.Skills {
+		switch s = strings.TrimSpace(s); {
+		case s == "":
+		case skill.ValidName(s):
+			skills = append(skills, s)
+		default:
+			r.Labels = append(r.Labels, s)
+			if !slices.Contains(r.Expertise, s) {
+				r.Expertise = append(r.Expertise, s)
+			}
+		}
+	}
+	r.Skills = skills
 	r.Prompt = strings.TrimSpace(string(body))
 	if r.Prompt == "" {
 		return nil, fmt.Errorf(`%s: no instructions after the front matter: the text after the closing "---" line is what the agent is told to do`, source)
@@ -229,6 +254,11 @@ func Combine(roles ...*Role) *Role {
 		names = append(names, r.Name)
 		titles = append(titles, r.Title)
 		summaries = append(summaries, r.Summary)
+		for _, s := range r.Expertise {
+			if !slices.Contains(c.Expertise, s) {
+				c.Expertise = append(c.Expertise, s)
+			}
+		}
 		for _, s := range r.Skills {
 			if !slices.Contains(c.Skills, s) {
 				c.Skills = append(c.Skills, s)

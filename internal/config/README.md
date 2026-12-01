@@ -57,7 +57,7 @@ file and its comments.
 
 ackn4th keeps its files where each OS expects an app's files:
 
-| | `<config>`: settings, roles, sign-ins | `<data>`: tasks, notes |
+| | `<config>`: settings, roles, skills, sign-ins | `<data>`: tasks, notes |
 |---|---|---|
 | Linux | `$XDG_CONFIG_HOME/ackn4th` (`~/.config/ackn4th`) | `$XDG_DATA_HOME/ackn4th` (`~/.local/share/ackn4th`) |
 | macOS | `~/Library/Application Support/ackn4th` | the same folder |
@@ -76,7 +76,8 @@ ackn4th keeps its files where each OS expects an app's files:
   (`config/` and `data/`), as the [dev sandbox](../../sandbox/README.md)
   does.
 
-Task state lives in `<data>/tasks/<id>/` ([what's in it](../task/README.md#code)).
+Your roles are in `<config>/roles/` and your skills in `<config>/skills/`,
+one Markdown file each. Task state lives in `<data>/tasks/<id>/` ([what's in it](../task/README.md#code)).
 Project notes are in `<data>/projects/<hash>/notes.md`.
 
 ## TODO

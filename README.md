@@ -254,6 +254,7 @@ Each topic lives next to the code it describes:
 | GitHub: issues, repositories, branches, draft pull requests | [internal/github/README.md](internal/github/README.md) | `internal/github/` |
 | Security model: sign-ins, the workspace jail, OS sandboxes | [internal/sandbox/README.md](internal/sandbox/README.md) | `internal/sandbox/`, `internal/workspace/`, `internal/auth/` |
 | Roles: built-in, and adding, editing and importing your own | [roles/README.md](roles/README.md) | `roles/`, `internal/role/` |
+| Skills: a library of instructions to attach to roles | [internal/skill/README.md](internal/skill/README.md) | `internal/skill/`, `internal/fetch/` |
 | Configuration and where files live | [internal/config/README.md](internal/config/README.md) | `internal/config/` |
 | Spending caps and cost estimates | [internal/task/README.md](internal/task/README.md#spending-caps) | `internal/spend/` |
 | Running in a container | [container/README.md](container/README.md) | `container/` |
@@ -267,6 +268,7 @@ The rest of the tree:
 cmd/ackn4th/          main package
 internal/agent/       one agent's turn loop and system prompt
 internal/auth/        OAuth grants (ant / gcloud), keychain API keys (or a tmpfs dir)
+internal/fetch/       reading a role or skill to import, from a path or https URL
 internal/notes/       shared per-project notes
 internal/onboard/     project brief, workspace snapshots, change digests with diffs
 internal/ratelimit/   shared per-key pacing from rate-limit headers

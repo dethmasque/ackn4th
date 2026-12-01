@@ -192,8 +192,12 @@ func (a *app) runner() (*task.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
+	skills, err := skillLibrary()
+	if err != nil {
+		return nil, err
+	}
 	r := &task.Runner{
-		Store: a.store, Roles: roles, NewProvider: a.providerFor, AllowedRoots: allowed,
+		Store: a.store, Roles: roles, Skills: skills, NewProvider: a.providerFor, AllowedRoots: allowed,
 		Commands: cmds, Hide: hide,
 		MaxSteps: a.cfg.Limits.MaxStepsPerTurn, MaxFileBytes: a.cfg.Limits.MaxFileBytes,
 		// Checked before every model request, so signing out of a
@@ -300,7 +304,7 @@ your own accounts and under each provider's terms. MIT licensed, no warranty.`,
 		listTasksCmd(a), showTaskCmd(a), renameTaskCmd(a), deleteTaskCmd(a),
 		notesCmd(a), briefCmd(a), trustCmd(a), untrustCmd(a),
 		loginCmd(a), statusCmd(a), logoutCmd(a),
-		rolesCmd(a), configCmd(a), spendCmd(a), walkthroughCmd(a), openPRCmd(a), voiceCmd(a), disableTipsCmd(a), enableTipsCmd(a), versionCmd(), internalRunCmd(a),
+		rolesCmd(a), skillsCmd(a), configCmd(a), spendCmd(a), walkthroughCmd(a), openPRCmd(a), voiceCmd(a), disableTipsCmd(a), enableTipsCmd(a), versionCmd(), internalRunCmd(a),
 	)
 	if cmd, err := root.ExecuteContextC(ctx); err != nil {
 		if !errors.Is(err, errReported) {

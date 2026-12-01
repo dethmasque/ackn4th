@@ -18,8 +18,11 @@ func TestBuiltinsLoad(t *testing.T) {
 		t.Fatalf("only %d built-in roles", len(all))
 	}
 	for _, r := range all {
-		if r.Summary == "" || len(r.Skills) == 0 || r.Prompt == "" {
+		if r.Summary == "" || len(r.Expertise) == 0 || r.Prompt == "" {
 			t.Errorf("%s is incomplete", r.Name)
+		}
+		if len(r.Skills) != 0 || len(r.Labels) != 0 {
+			t.Errorf("%s: built-in roles use no library skills, and keep labels in expertise: %v %v", r.Name, r.Skills, r.Labels)
 		}
 	}
 	if r, err := reg.Get("code-reviewer"); err != nil || r.Name != "code_reviewer" {
@@ -37,6 +40,24 @@ func TestOverride(t *testing.T) {
 	r, _ := reg.Get("backend_dev")
 	if r.Title != "Custom" || !r.ReadOnly() {
 		t.Errorf("override not applied: %+v", r)
+	}
+}
+
+// skills: used to hold labels. Entries that aren't skill names still are,
+// read as expertise; kebab-case ones name library skills.
+func TestLegacySkillLabels(t *testing.T) {
+	r, err := Parse([]byte("---\nname: game_designer\nexpertise: [balancing]\nskills: [level design, Go, balancing, release-notes]\n---\nx"), "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Expertise, []string{"balancing", "level design", "Go"}) || !slices.Equal(r.Skills, []string{"balancing", "release-notes"}) ||
+		!slices.Equal(r.Labels, []string{"level design", "Go"}) {
+		t.Errorf("%+v", r)
+	}
+	// Saving it writes the labels where they belong.
+	data, err := Marshal(r)
+	if err != nil || !strings.Contains(string(data), "expertise: [balancing, level design, Go]\nskills: [balancing, release-notes]\n") {
+		t.Errorf("%s %v", data, err)
 	}
 }
 

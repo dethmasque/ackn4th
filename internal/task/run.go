@@ -18,6 +18,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/role"
 	"github.com/dethmasque/ackn4th/internal/sandbox"
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/internal/spend"
 	"github.com/dethmasque/ackn4th/internal/tools"
 	"github.com/dethmasque/ackn4th/internal/ui"
@@ -125,6 +126,22 @@ func (rn *run) spent(n int, u provider.Usage) {
 }
 
 // setup builds the agents, their tools and the shared state.
+// skillsFor reads the skills rl uses from the library. One that can't be
+// read is left out, with a notice: a skill removed from the library
+// shouldn't stop every task whose role names it.
+func (r *Runner) skillsFor(t *Task, rl *role.Role) []*skill.Skill {
+	var out []*skill.Skill
+	for _, name := range rl.Skills {
+		sk, err := r.Skills.Get(name)
+		if err != nil {
+			r.emit(t, event.Event{Kind: event.Notice, Text: fmt.Sprintf("the %s role's skill %s was left out: %v", rl.Name, name, err)})
+			continue
+		}
+		out = append(out, sk)
+	}
+	return out
+}
+
 func (r *Runner) setup(t *Task) (*run, error) {
 	rn := &run{r: r, t: t}
 	team := make([]agent.Member, len(t.Agents))
@@ -135,7 +152,7 @@ func (r *Runner) setup(t *Task) (*run, error) {
 			return nil, err
 		}
 		rn.roles = append(rn.roles, rl)
-		team[i] = agent.Member{Role: rl, Provider: spec.Provider, Model: spec.Model}
+		team[i] = agent.Member{Role: rl, Provider: spec.Provider, Model: spec.Model, Skills: r.skillsFor(t, rl)}
 		members[i] = rl.Name
 	}
 	rn.members = members
