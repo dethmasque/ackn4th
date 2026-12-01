@@ -130,7 +130,7 @@ func (s Store) SaveFile(data []byte, source string, overwrite bool) (*Role, stri
 	return r, p, err
 }
 
-// renameFront rewrites the front matter's name: line from old to name, so
+// renameSkill rewrites the skill's name in its YAML metadata: line from old to name, so
 // the saved file says what ackn4th calls it. Anything else is kept as is.
 func renameFront(data []byte, old, name string) []byte {
 	re := regexp.MustCompile(`(?m)^(name:[ \t]*)(["']?)` + regexp.QuoteMeta(old) + `(["']?)([ \t]*(?:#.*)?)$`)
