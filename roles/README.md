@@ -93,17 +93,61 @@ every role the same way.
 
 ## The file format
 
+A role file is plain text, saved as `<name>.md`, in two parts:
+
+1. **Front matter:** a block of YAML settings between two lines that are
+   exactly `---`. It must be at the very top of the file.
+2. **Instructions:** everything after the closing `---`, written in
+   Markdown. This is what the agent is told to do: its system prompt for
+   the role.
+
 ```markdown
 ---
-name: game_designer           # lower_snake_case; the file is <name>.md
+name: game_designer
 title: Game Designer
-summary: "One line for `ackn4th roles`."
+summary: "Designs the game's mechanics and levels."
 skills: [level design, balancing]
-writable: ["design/**", "*.md"]   # gitignore-style globs; omit for read-only
+writable: ["design/**", "*.md"]
 ---
-The instructions: what the agent should do, what it cares about, how it
-works with the rest of the team, and what "done" means for it.
+You are the team's game designer. You own the game's mechanics and level
+design: write them down in design/, keep them consistent, and check that
+what the developers build matches them.
+
+You're done when every mechanic the task touches is described in design/
+and the implementation follows it.
 ```
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `name` | yes | The role's ID, used in `--roles` and `@role`. lower_snake_case: lowercase letters, digits and `_`, starting with a letter (`game_designer`, not `Game-Designer`). A kebab-case name such as `game-designer` (the style Claude Code subagent files use) is converted to `game_designer` when you import the file, and the saved copy says so. Not a command word: `add`, `edit`, `import`, `remove`, `show`, `help`. A name that matches a built-in role overrides it. |
+| `title` | no | The display name, e.g. `Game Designer`. Defaults to the name. |
+| `summary` | no | One line shown in `ackn4th roles` and the dashboard. |
+| `skills` | no | Short labels for what the role is good at, shown in `ackn4th roles`. A YAML list: `[level design, balancing]`. |
+| `writable` | no | The paths this role may create, change or delete, as gitignore-style globs relative to the workspace: `["**"]` for everything, `["design/**", "*.md"]` for some. Leave it out and the role is **read-only**: it can read and search, and its output is its messages. |
+| *(the instructions)* | yes | What the agent should do, what it cares about, how it works with the rest of the team, and what "done" means for it. |
+
+Other fields are ignored.
+
+**YAML tips.** Put quotes around a value that contains `: `, or starts
+with `[`, `{`, `*`, `#` or a backtick: `summary: "Fix: the flaky tests"`.
+Quote globs: `writable: ["**/*.md"]`, since a value starting with `*` means
+something else in YAML.
+
+**Common mistakes**, and what ackn4th says about them:
+
+| Mistake | Message |
+| --- | --- |
+| Nothing before the instructions, or the first line isn't `---` | `no front matter at the top` |
+| The second `---` line is missing | `the front matter has no closing "---" line` |
+| A `name` like `Game-Designer` or `game designer` (`game-designer` is converted for you) | `isn't lower_snake_case … try name: game_designer` |
+| No `name:` at all | `the front matter has no name` |
+| Nothing after the closing `---` | `no instructions after the front matter` |
+| An unquoted `: ` inside a value | `the front matter isn't valid YAML: line N: …` (N is the line in the file) |
+
+The quickest way to a valid file is to have ackn4th write one: `ackn4th
+roles add <name>` opens a template in your editor, and `ackn4th roles add
+<name> --from code_reviewer --edit` starts from a copy of another role. The
+built-in roles in this directory are examples of the format too.
 
 Every role is checked before it is saved, imported or edited:
 

@@ -339,10 +339,15 @@ func (m *model) roleImported(msg roleImportedMsg) {
 	case errors.Is(msg.err, role.ErrExists):
 		im.err, im.replace = "you already have a role by that name: enter again replaces it", true
 	case msg.err != nil:
-		im.err = msg.err.Error()
+		// The source is in the field just above: start with what's wrong.
+		im.err = strings.TrimPrefix(msg.err.Error(), strings.TrimSpace(im.src.String())+": ")
 	default:
 		m.roles.imp = nil
-		m.say("imported role " + msg.r.Name + " · read its instructions before using it")
+		renamed := ""
+		if msg.r.Renamed != "" {
+			renamed = " (renamed from " + msg.r.Renamed + ": role names are snake_case)"
+		}
+		m.say("imported role " + msg.r.Name + renamed + " · read its instructions before using it")
 		m.reloadRoles(msg.r.Name)
 	}
 }
@@ -390,19 +395,7 @@ func (m *model) drawRoles(lines []string) string {
 		title = m.drawRoleEditor(add, inner)
 	case v.imp != nil:
 		title = "IMPORT A ROLE"
-		im := v.imp
-		add("", pText("A role file (Markdown with YAML front matter) from a path or an https URL."),
-			pDim("GitHub file pages work as they are. An imported role is instructions your agents will follow: read it first."), "",
-			bold(pLime("FROM")), textField(im.src, inner, !im.busy), "")
-		switch {
-		case im.busy:
-			add(pDim(m.spin(spinner) + " importing…"))
-		case im.err != "":
-			add(pRed("✗ " + fit(im.err, inner-2)))
-		default:
-			add("")
-		}
-		add("", pDim("⏎ imports · esc goes back"))
+		m.drawRoleImport(add, inner)
 	default:
 		m.drawRoleList(add, inner)
 	}
@@ -563,4 +556,64 @@ func (m *model) whereRoles() string {
 	}
 	return fmt.Sprintf("Roles, %d of %d: %s, %s, %s. %s A adds, E edits, I imports, D removes yours, escape closes.",
 		v.idx+1, len(v.entries), e.Role.Name, e.Role.Title, e.Kind, e.Role.Summary)
+}
+
+// roleFormatURL is the full reference for role files.
+const roleFormatURL = "https://github.com/dethmasque/ackn4th/blob/main/roles/README.md#the-file-format"
+
+// roleFormatExample is a role file, annotated, for the import screen.
+var roleFormatExample = []struct{ line, note string }{
+	{"---", ""},
+	{"name: game_designer", "required · lower_snake_case; kebab-case is converted"},
+	{"title: Game Designer", "optional · shown in lists"},
+	{"summary: Designs levels.", "optional · one line"},
+	{"skills: [level design]", "optional · labels"},
+	{`writable: ["design/**"]`, "optional · globs it may change; none = read-only"},
+	{"---", ""},
+	{"You design the game's levels…", "required · the agent's instructions"},
+}
+
+// drawRoleImport draws the import screen. Text wraps rather than being
+// cut off: an error is often the only explanation of what went wrong.
+func (m *model) drawRoleImport(add func(...string), inner int) {
+	im := m.roles.imp
+	para := func(style func(string) string, s string) {
+		for _, l := range wrap(s, inner) {
+			add(style(l))
+		}
+	}
+	add("")
+	para(pText, "A role file from a path or an https URL. GitHub file pages work as they are.")
+	para(pDim, "An imported role is instructions your agents will follow: read it first.")
+	add("", bold(pLime("FROM")), textField(im.src, inner, !im.busy), "")
+	switch {
+	case im.busy:
+		add(pDim(m.spin(spinner) + " importing…"))
+	case im.err != "":
+		mark := "✗ "
+		for _, l := range wrap(im.err, inner-2) {
+			add(pRed(mark + l))
+			mark = "  "
+		}
+	default:
+		add("")
+	}
+	// The format, when the screen has room for it: about 14 more lines.
+	if m.h >= 34 {
+		add("", bold(pLime("FORMAT")))
+		col := 0
+		for _, e := range roleFormatExample {
+			col = max(col, width(e.line))
+		}
+		for _, e := range roleFormatExample {
+			l := pText(e.line)
+			if e.note != "" && col+4+width(e.note) <= inner {
+				l = pText(fit(e.line, col)) + "   " + pDim(e.note)
+			}
+			add(l)
+		}
+		add("")
+		para(pDim, "Full reference: "+roleFormatURL+" · or let ackn4th roles add <name> write one to start from.")
+	}
+	add("", pDim("⏎ imports · esc goes back"))
 }

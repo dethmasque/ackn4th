@@ -125,3 +125,26 @@ func TestImport(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A kebab-case name (a Claude Code subagent file, say) is saved as
+// snake_case, with the file's name: line to match and the rest untouched.
+func TestImportKebabName(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	in := "---\nname: \"code-reviewer\"  # from elsewhere\ndescription: Reviews code.\n---\nReview it. name: code-reviewer stays here.\n"
+	r, p, err := s.SaveFile([]byte(in), "src.md", false)
+	if err != nil || r.Name != "code_reviewer" || r.Renamed != "code-reviewer" || filepath.Base(p) != "code_reviewer.md" {
+		t.Fatalf("%+v %s %v", r, p, err)
+	}
+	got, _ := os.ReadFile(p)
+	want := strings.Replace(in, `"code-reviewer"`, `"code_reviewer"`, 1)
+	if string(got) != want {
+		t.Errorf("saved:\n%s\nwant:\n%s", got, want)
+	}
+	if r, err := Parse(got, p); err != nil || r.Renamed != "" {
+		t.Errorf("the saved file should need no renaming: %+v %v", r, err)
+	}
+	// Only hyphens are converted: anything else still needs fixing.
+	if _, _, err := s.SaveFile([]byte("---\nname: Code-Reviewer\n---\nx\n"), "src.md", false); err == nil || !strings.Contains(err.Error(), "try name: code_reviewer") {
+		t.Errorf("uppercase: %v", err)
+	}
+}
