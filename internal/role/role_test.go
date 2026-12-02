@@ -61,6 +61,32 @@ func TestLegacySkillLabels(t *testing.T) {
 	}
 }
 
+// A file with no expertise: and a label under skills: predates skills: all
+// of skills: is labels, one-word ones too, so none is left naming a skill
+// that doesn't exist.
+func TestLegacySkillsAllLabels(t *testing.T) {
+	for in, want := range map[string]struct{ expertise, skills []string }{
+		"skills: [Go, concurrency, error handling]":             {[]string{"Go", "concurrency", "error handling"}, nil},
+		"skills: [go-style, pdf]":                               {nil, []string{"go-style", "pdf"}},
+		"expertise: []\nskills: [Go, concurrency]":              {[]string{"Go"}, []string{"concurrency"}},
+		"expertise: [SQL]\nskills: [Go, release-notes]":         {[]string{"SQL", "Go"}, []string{"release-notes"}},
+		"skills: [\"\", testing, unit and integration testing]": {[]string{"testing", "unit and integration testing"}, nil},
+	} {
+		r, err := Parse([]byte("---\nname: backend_dev\n"+in+"\n---\nx"), "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.Expertise, want.expertise) || !slices.Equal(r.Skills, want.skills) {
+			t.Errorf("%s: expertise %q skills %q, want %q %q", in, r.Expertise, r.Skills, want.expertise, want.skills)
+		}
+		if data, err := Marshal(r); err != nil {
+			t.Fatal(err)
+		} else if again, err := Parse(data, "t"); err != nil || !slices.Equal(again.Skills, r.Skills) || !slices.Equal(again.Expertise, r.Expertise) {
+			t.Errorf("%s: saved and read again: %+v %v", in, again, err)
+		}
+	}
+}
+
 // Parse errors say what was expected, not just what's wrong.
 func TestParseErrors(t *testing.T) {
 	for in, want := range map[string]string{

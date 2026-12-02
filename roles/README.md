@@ -133,9 +133,12 @@ Other fields are ignored.
 **`skills:` used to be labels.** Before skills existed, `skills:` held
 what `expertise:` holds now. Entries that aren't skill names (`level
 design`, `Go`) are still read as expertise, and `ackn4th roles` suggests
-moving them. A one-word lowercase label (`testing`) looks like a skill
-name, so `ackn4th roles` reports it as a skill that isn't in your library:
-move it to `expertise:`. Saving a role from the dashboard or with `skills
+moving them. In a file with no `expertise:`, one such entry means the
+whole list was written as labels, so one-word lowercase ones (`testing`)
+are read as expertise too, not as skills missing from your library. A
+list of only one-word labels, with no `expertise:`, looks like skill
+names: `ackn4th roles` reports them as skills that aren't in your
+library, so move them to `expertise:`. Saving a role from the dashboard or with `skills
 attach` writes the labels under `expertise:` for you, but rewrites the
 file, so comments in it are lost.
 

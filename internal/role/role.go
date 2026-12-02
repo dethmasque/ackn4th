@@ -112,12 +112,19 @@ func Parse(data []byte, source string) (*Role, error) {
 		r.Title = r.Name
 	}
 	// skills: once held labels, which are now expertise:. A skill name is
-	// kebab-case; anything else (Go, level design) is still a label.
+	// kebab-case; anything else (Go, level design) is still a label. A file
+	// with no expertise: that has a label under skills: predates skills, so
+	// the whole list is labels, one-word ones (testing) too: kept as skills,
+	// they'd name skills that don't exist.
+	legacy := r.Expertise == nil && slices.ContainsFunc(r.Skills, func(s string) bool {
+		s = strings.TrimSpace(s)
+		return s != "" && !skill.ValidName(s)
+	})
 	var skills []string
 	for _, s := range r.Skills {
 		switch s = strings.TrimSpace(s); {
 		case s == "":
-		case skill.ValidName(s):
+		case skill.ValidName(s) && !legacy:
 			skills = append(skills, s)
 		default:
 			r.Labels = append(r.Labels, s)

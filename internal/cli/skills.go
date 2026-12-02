@@ -200,31 +200,10 @@ attaches it to nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 			}
 			failed := 0
 			for _, src := range args {
-				data, err := fetch.Get(cmd.Context(), src, skill.MaxSize, "skill file")
-				var sk *skill.Skill
-				var path string
-				from := src // the copy's note: a local path, in full
-				if !strings.Contains(src, "://") {
-					if abs, err := filepath.Abs(src); err == nil {
-						from = abs
-					}
-				}
-				if err == nil {
-					sk, path, err = lib.Import(data, from, force, time.Now())
-				}
-				if errors.Is(err, skill.ErrExists) && a.confirm(err, "replace it?") == nil {
-					sk, path, err = lib.Import(data, from, true, time.Now())
-				}
-				if err != nil {
+				if err := a.importSkill(cmd, lib, src, force); err != nil {
 					a.term.Println(a.term.Red("✗ "), inline(a.term, err.Error()))
 					failed++
-					continue
 				}
-				note := ""
-				if sk.Renamed != "" {
-					note = ", renamed from " + sk.Renamed + ": skill names are kebab-case"
-				}
-				a.term.Println(a.term.Green("✓ "), "imported ", a.term.Lime(sk.Name), a.term.Gray(" ("+path+note+")"))
 			}
 			if failed < len(args) {
 				a.term.Println(a.term.Gray("  a copy: edit it with "), a.term.Lime("ackn4th skills edit <name>"),
@@ -240,6 +219,39 @@ attaches it to nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 	return cmd
 }
 
+// looksLikeSource reports whether arg is a path or URL rather than a
+// skill name: names are kebab-case, so never contain these.
+func looksLikeSource(arg string) bool { return strings.ContainsAny(arg, `/\.:`) }
+
+// importSkill copies one skill file from src (a path or URL) into lib,
+// asking before it replaces one, and reports it once it's in.
+func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, force bool) error {
+	data, err := fetch.Get(cmd.Context(), src, skill.MaxSize, "skill file")
+	var sk *skill.Skill
+	var path string
+	from := src // the copy's note: a local path, in full
+	if !strings.Contains(src, "://") {
+		if abs, err := filepath.Abs(src); err == nil {
+			from = abs
+		}
+	}
+	if err == nil {
+		sk, path, err = lib.Import(data, from, force, time.Now())
+	}
+	if errors.Is(err, skill.ErrExists) && a.confirm(err, "replace it?") == nil {
+		sk, path, err = lib.Import(data, from, true, time.Now())
+	}
+	if err != nil {
+		return err
+	}
+	note := ""
+	if sk.Renamed != "" {
+		note = ", renamed from " + sk.Renamed + ": skill names are kebab-case"
+	}
+	a.term.Println(a.term.Green("✓ "), "imported ", a.term.Lime(sk.Name), a.term.Gray(" ("+path+note+")"))
+	return nil
+}
+
 func skillAddCmd(a *app) *cobra.Command {
 	var description, prompt, promptFile string
 	var edit, force bool
@@ -248,7 +260,10 @@ func skillAddCmd(a *app) *cobra.Command {
 		Short: "Write a new skill",
 		Long: `Add a skill to your library. Give its instructions with --prompt or
 --prompt-file, or write them in your editor from a template. Names are
-kebab-case, e.g. release-notes.`,
+kebab-case, e.g. release-notes.
+
+Given a file or https URL instead of a name, add imports it, as
+` + "`ackn4th skills import`" + ` does: a SKILL.md is named for its folder.`,
 		Example: `  ackn4th skills add release-notes --description "Writes release notes" --prompt-file notes.md
   ackn4th skills add go-style`,
 		Args: upTo(1, "<name>"),
@@ -262,6 +277,14 @@ kebab-case, e.g. release-notes.`,
 				name = args[0]
 			} else if name, err = a.ask(usageError{errors.New("missing the skill's name, e.g. release-notes")}, "skill name (kebab-case)", nil); err != nil {
 				return err
+			}
+			if looksLikeSource(name) {
+				// A path or URL, not a name: import it, named from its front
+				// matter or its file (a SKILL.md's folder).
+				if description != "" || prompt != "" || promptFile != "" {
+					return fmt.Errorf("%q is a file or URL, not a skill name: import it with `ackn4th skills import %s`, then edit it", name, name)
+				}
+				return a.importSkill(cmd, lib, name, force)
 			}
 			sk := skill.Template(name)
 			if err := skill.Validate(sk); err != nil {

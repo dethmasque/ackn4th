@@ -1380,11 +1380,23 @@ func textField(in input, w int, focused bool) string {
 	if focused {
 		surface = mix(bg3, green, 0.22)
 	}
-	shown := in
-	line := editorLines(shown, 1<<20, focused)[0]
-	// Keep the cursor visible in long values.
-	if width(line) > w-2 {
-		line = trimLeft(line, width(line)-(w-2))
+	line := editorLines(in, 1<<20, focused)[0]
+	// A long value scrolls to keep the cursor in view: its start while the
+	// cursor is near the start, its end while it's near the end, and in
+	// between a window that ends at the cursor, "…" on both sides.
+	if avail, total := w-2, width(line); total > avail && avail > 2 {
+		cur := 0 // the cursor's cell
+		for _, r := range in.r[:in.cur] {
+			cur += cellWidth(r)
+		}
+		switch {
+		case cur < avail-1:
+			line = ansi.Truncate(line, avail, "…")
+		case cur > total-avail:
+			line = trimLeft(line, total-avail)
+		default:
+			line = "…" + ansi.Cut(line, cur-avail+3, cur+1) + "…"
+		}
 	}
 	return onp(surface)(fill(" "+line, w, surface))
 }
