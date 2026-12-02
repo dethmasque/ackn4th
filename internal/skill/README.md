@@ -113,7 +113,7 @@ The front matter is optional: a plain Markdown file is a skill. Other
 fields (`license`, `allowed-tools`, `metadata`, …) are kept in your copy
 but not used.
 
-**Why kebab-case.** It's what the Agent Skills spec uses, so skills from
+**Why kebab-case.** It's what the [Agent Skills spec](https://agentskills.io/specification) uses, so skills from
 elsewhere import unchanged. Roles are snake_case (`release_manager`), so a
 skill and a role can never be mixed up: `release-notes` is a skill,
 `release_manager` is a role. A skill name written snake_case

@@ -25,7 +25,7 @@ type ProviderFactory func(spec AgentSpec) (provider.Provider, error)
 type Runner struct {
 	Store *Store
 	Roles *role.Registry
-	// Skills is the person's skill library, read at every start so edits
+	// Skills is the person's skill library, read at task start so edits
 	// reach the next run. Its zero value is an empty library.
 	Skills       skill.Library
 	NewProvider  ProviderFactory

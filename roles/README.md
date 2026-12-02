@@ -123,7 +123,7 @@ and the implementation follows it.
 | `name` | yes | The role's ID, used in `--roles` and `@role`. lower_snake_case: lowercase letters, digits and `_`, starting with a letter (`game_designer`, not `Game-Designer`). A kebab-case name such as `game-designer` (the style Claude Code subagent files use) is converted to `game_designer` when you import the file, and the saved copy says so. Not a command word: `add`, `edit`, `import`, `remove`, `show`, `help`. A name that matches a built-in role overrides it. |
 | `title` | no | The display name, e.g. `Game Designer`. Defaults to the name. |
 | `summary` | no | One line shown in `ackn4th roles` and the dashboard. |
-| `expertise` | no | Short labels for what the role is good at, shown in `ackn4th roles`. Agents don't see them. A YAML list: `[level design, balancing]`. |
+| `expertise` | no | Short labels describing what the role is good at, shown in `ackn4th roles`. A YAML list: `[level design, balancing]`. For information only, not seen by agents. |
 | `skills` | no | [Skills](../internal/skill/README.md) from your library that every agent in this role follows, in every task: kebab-case names, `[game-balance-sheets]`. `ackn4th skills attach` and `detach` change this list for you. |
 | `writable` | no | The paths this role may create, change or delete, as gitignore-style globs relative to the workspace: `["**"]` for everything, `["design/**", "*.md"]` for some. Leave it out and the role is **read-only**: it can read and search, and its output is its messages. |
 | *(the instructions)* | yes | What the agent should do, what it cares about, how it works with the rest of the team, and what "done" means for it. |

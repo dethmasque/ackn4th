@@ -486,7 +486,7 @@ func (m *model) drawRoleEditor(add func(...string), inner int) string {
 	row(reTitle, "")
 	row(reSummary, "")
 	row(reExpertise, "labels for people, comma-separated, e.g. Go, API design · agents don't see them")
-	row(reSkills, "skills from your library (ackn4th skills), comma-separated · every agent in the role follows them")
+	row(reSkills, "skills from your library (ackn4th skills), comma-separated · every agent with the role follows them")
 	row(reWritable, "globs, comma-separated, e.g. src/**, *.md · empty = read-only · ** = everything")
 	add("", bold(pLime("INSTRUCTIONS"))+pDim("   what the agent should do and care about · enter adds a line"))
 	pw := inner - 2

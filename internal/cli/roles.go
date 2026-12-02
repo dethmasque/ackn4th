@@ -324,7 +324,7 @@ Names are lower_snake_case. Using a built-in role's name overrides it.`,
 				}
 				for _, s := range skills {
 					if _, err := lib.Get(s); err != nil {
-						return fmt.Errorf("--skills: %w; labels like Go or level design go in --expertise", err)
+						return fmt.Errorf("--skills: %w; labels like 'Go' or 'level design' belong in --expertise", err)
 					}
 				}
 				r.Skills = skills
@@ -371,7 +371,7 @@ Names are lower_snake_case. Using a built-in role's name overrides it.`,
 	f.StringVar(&title, "title", "", "display `name`, e.g. \"Game Designer\"")
 	f.StringVar(&summary, "summary", "", "one `line` describing the role, shown in the roles list")
 	f.StringSliceVar(&expertise, "expertise", nil, "comma-separated `labels` for what the role is good at, shown in lists")
-	f.StringSliceVar(&skills, "skills", nil, "comma-separated `skills` from your library, for every agent in the role (see ackn4th skills)")
+	f.StringSliceVar(&skills, "skills", nil, "comma-separated `skills` from your library, for every agent with the role (see ackn4th skills)")
 	f.StringSliceVar(&writable, "writable", nil, "comma-separated `globs` the role may change, e.g. 'src/**,*.md' (default: everything)")
 	f.BoolVar(&readOnly, "read-only", false, "the role may not change any file")
 	f.StringVarP(&prompt, "prompt", "p", "", "the role's instructions: the `text` of its system prompt")
@@ -497,7 +497,7 @@ role's instructions in Markdown:
   name: game_designer # required, snake_case (kebab-case is converted)
   title: Game Designer # optional, shown in lists
   summary: Designs levels. # optional, one line
-  expertise: [level design] # optional labels for people
+  expertise: [level design] # optional, shown in lists
   skills: [balance-sheets] # optional, from your skill library
   writable: ["design/**"] # optional, may change; omit: read-only
   ---
