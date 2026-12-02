@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dethmasque/ackn4th/internal/event"
+	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/spend"
 	"github.com/dethmasque/ackn4th/internal/task"
 	"github.com/dethmasque/ackn4th/internal/ui"
@@ -110,7 +111,10 @@ func (r *renderer) Handle(e event.Event) {
 		r.line(t.Gray(fmt.Sprintf("» %s · %s", verb, e.Time.Local().Format("15:04:05"))))
 
 	case event.FollowUp:
-		r.line(t.Cyan("↪ follow-up ") + t.Gray(ui.Truncate(strings.Join(strings.Fields(e.Text), " "), 100)))
+		r.line(t.Cyan("↪ you · follow-up ") + t.Gray(ui.Truncate(strings.Join(strings.Fields(e.Text), " "), 100)))
+
+	case event.UserMessage:
+		r.line(t.Cyan("✉ you → "+e.Detail+" ") + t.Gray(ui.Truncate(strings.Join(strings.Fields(e.Text), " "), 100)))
 
 	case event.RoundStarted:
 		label := fmt.Sprintf("ROUND %d", e.Round)
@@ -191,7 +195,7 @@ func (r *renderer) Handle(e event.Event) {
 
 	case event.TurnEnded:
 		r.flushPartial(true)
-		stats := fmt.Sprintf("turn ended · %s in / %s out", ui.Tokens(e.InTok), ui.Tokens(e.OutTok)) + cached(e.CacheTok, e.InTok)
+		stats := fmt.Sprintf("turn ended · %s in / %s out", ui.Tokens(e.InTok), ui.Tokens(e.OutTok)) + cached(provider.Usage{InputTokens: e.InTok, CachedTokens: e.CacheTok})
 		if r.parallel {
 			r.active = max(0, r.active-1)
 			if r.active == 0 {
@@ -358,6 +362,9 @@ func header(t *ui.Term, tk *task.Task) {
 	if tk.Parallel() {
 		kv = append(kv, [2]string{"mode", t.Cyan("parallel") + t.Gray(" · every agent works each round at once")})
 	}
+	if len(tk.Skills) > 0 {
+		kv = append(kv, [2]string{"skills", t.Lime(strings.Join(tk.Skills, "  ")) + t.Gray(" · every agent follows these")})
+	}
 	kv = append(kv, [2]string{"workspace", t.Lime(tk.Workspace)}, [2]string{"rounds", rounds})
 	lines := t.KV(kv...)
 	lines = append(lines, "")
@@ -368,11 +375,11 @@ func header(t *ui.Term, tk *task.Task) {
 }
 
 // cached describes how much input came from the prompt cache.
-func cached(hit, in int64) string {
-	if hit <= 0 || in <= 0 {
-		return ""
+func cached(u provider.Usage) string {
+	if p := u.CachedPercent(); p > 0 {
+		return fmt.Sprintf(" · %d%% cached", p)
 	}
-	return fmt.Sprintf(" · %d%% cached", hit*100/in)
+	return ""
 }
 
 // outcome prints the closing card for a finished run.
@@ -386,7 +393,7 @@ type summaryView struct {
 
 func outcome(t *ui.Term, tk *task.Task, started time.Time, summary summaryView) {
 	u := tk.Usage()
-	stats := t.Gray(fmt.Sprintf("round %d · %s in / %s out", tk.Round, ui.Tokens(u.InputTokens), ui.Tokens(u.OutputTokens)) + cached(u.CachedTokens, u.InputTokens))
+	stats := t.Gray(fmt.Sprintf("round %d · %s in / %s out", tk.Round, ui.Tokens(u.InputTokens), ui.Tokens(u.OutputTokens)) + cached(u))
 	if c := tk.Cost(); c > 0 {
 		stats += t.Gray(" · ≈" + spend.USD(c))
 	}

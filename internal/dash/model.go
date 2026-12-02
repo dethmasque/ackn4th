@@ -40,13 +40,19 @@ type Options struct {
 	Delete func(*task.Task) error
 	// FollowUp gives a task that isn't running a new prompt and starts it
 	// again in the background; nil disables it. team, unless nil, is each
-	// agent's role, model and effort from now on (providers unchanged). It
-	// may return *LoginRequired.
-	FollowUp func(t *task.Task, prompt string, team []NewAgent) error
+	// agent's role, model and effort from now on (providers unchanged), and
+	// skills the task's skills from now on. It may return *LoginRequired.
+	FollowUp func(t *task.Task, prompt string, team []NewAgent, skills []string) error
+	// Message sends a running task's team a message from the person: to
+	// is a role or "all". The task keeps running.
+	Message func(t *task.Task, to, text string) error
 
 	// Launch starts a task from the new-task form in the background and
 	// returns its ID; nil hides the form. It may return *LoginRequired.
 	Launch func(NewTask) (string, error)
+	// Skills lists the skill library (names, and descriptions as notes)
+	// for the forms' skills picker; nil offers none.
+	Skills func() []Choice
 	// Login is the sign-in command the form hands the terminal to.
 	Login func(providers []string) *exec.Cmd
 	// Trusted reports whether agents may work in a directory.
@@ -129,6 +135,9 @@ type model struct {
 	live  map[string]*Live
 	sel   int // selected task
 	agent int // selected agent; -1 = all (activity, messages)
+	// src narrows the activity log to the person's or ackn4th's own
+	// events instead of an agent's; agent is -1 then.
+	src source
 
 	view      view
 	focusMain bool
@@ -353,7 +362,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.key(msg.String())
 	case tea.PasteMsg:
 		if m.settingsTyping() {
-			m.settings.edit.insert(strings.TrimSpace(msg.Content))
+			m.settings.edit.insert(strings.TrimSpace(strings.ReplaceAll(cleanText(msg.Content), "\n", " ")))
 		} else if m.roles != nil {
 			m.rolePaste(msg.Content)
 		} else if m.form != nil {
@@ -362,6 +371,16 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case followUpMsg:
 		m.form = nil
 		return m, m.resume(msg.r)
+	case messageSentMsg:
+		if m.form != nil && m.form.message {
+			m.form.busy = false
+			if msg.err != nil {
+				m.form.err = msg.err.Error()
+				return m, nil
+			}
+			m.form = nil
+			m.say("sent to " + msg.to + " · each agent gets it with its next request; the task keeps running")
+		}
 	case launchedMsg:
 		if m.form != nil && m.form.launched(msg) {
 			m.form = nil
@@ -570,6 +589,7 @@ func (m *model) setView(v view) {
 	}
 	m.view, m.scroll, m.follow = v, 0, true
 	m.focusMain = true
+	m.src = srcAgent
 	if v == vActivity || v == vMessages {
 		m.agent = -1
 	} else if m.agent < 0 {
@@ -603,6 +623,7 @@ func (m *model) pickTask(d int) {
 	if m.agent >= 0 {
 		m.agent = 0
 	}
+	m.src = srcAgent
 	if l := m.current(); l != nil {
 		m.read(l)
 	}
@@ -617,8 +638,15 @@ func (m *model) pickAgent(d int) {
 	}
 	// -1 is "all" in activity and messages, and the task's summary (its
 	// prompt and how it ended) on the overview.
+	if m.view == vActivity {
+		// all, you, ackn4th, then each agent
+		stops := 3 + len(l.Agents)
+		m.setFilterPos((m.filterPos() + d + stops) % stops)
+		m.scroll, m.follow = 0, true
+		return
+	}
 	lo, n := 0, len(l.Agents)
-	if m.view == vActivity || m.view == vMessages || m.view == vOverview {
+	if m.view == vMessages || m.view == vOverview {
 		lo, n = -1, n+1
 	}
 	m.agent = (m.agent-lo+d+n)%n + lo
@@ -673,6 +701,7 @@ type resumeReq struct {
 	provider string
 	followUp string     // a follow-up's prompt, to start with that instead
 	team     []NewAgent // with a follow-up: every agent's new settings; nil keeps them
+	skills   []string   // with a follow-up: the task's skills from now on
 }
 
 // resume starts r's task again. When a provider needs a sign-in first,
@@ -680,7 +709,7 @@ type resumeReq struct {
 func (m *model) resume(r *resumeReq) tea.Cmd {
 	var err error
 	if r.followUp != "" {
-		err = m.opt.FollowUp(r.task, r.followUp, r.team)
+		err = m.opt.FollowUp(r.task, r.followUp, r.team, r.skills)
 	} else {
 		err = m.opt.Resume(r.task, r.provider)
 	}

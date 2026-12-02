@@ -95,12 +95,12 @@ func (a *app) repoWorkspace(ctx context.Context, repo string, allowed []string, 
 		if !github.IsClone(ctx, dir, owner, name) {
 			return "", fmt.Errorf("%s is a clone of another repository, not %s/%s: move it, or pass --workspace", dir, owner, name)
 		}
-		say("using the clone of " + owner + "/" + name + " at " + tildeHome(dir))
+		say("using the clone of " + owner + "/" + name + " at " + workspace.Tilde(dir))
 	} else {
 		if _, err := os.Stat(dir); err == nil {
 			return "", fmt.Errorf("%s exists and isn't a git clone: move it, or pass --workspace", dir)
 		}
-		say("cloning " + owner + "/" + name + " with gh into " + tildeHome(dir) + " …")
+		say("cloning " + owner + "/" + name + " with gh into " + workspace.Tilde(dir) + " …")
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		if err := github.Clone(cctx, owner, name, dir); err != nil {

@@ -18,6 +18,7 @@ this off).
 | **Claude** (`claude`) | Anthropic API credits ([Console](https://console.anthropic.com) account) | `ackn4th login --provider claude`: browser sign-in through `ant` | open the printed URL in your browser |
 | **Gemini** (`gemini`) | Google AI Studio (free tier) | paste a key from [AI Studio](https://aistudio.google.com/apikey) | same |
 | **OpenAI** (`openai`) | OpenAI API credits | paste a key from [platform.openai.com](https://platform.openai.com/api-keys) | same |
+| **DeepSeek** (`deepseek`) | DeepSeek API credits | paste a key from [platform.deepseek.com](https://platform.deepseek.com/api_keys) | same |
 
 A claude.ai, ChatGPT or Gemini app subscription doesn't cover API use: use
 the CLI providers for those plans. The agent CLIs run inside ackn4th's
@@ -101,6 +102,35 @@ model that wrote them. `resume-task --provider claude-code` (or **Run on**
 in the dashboard's resume dialog) moves a stopped task's agents to another
 provider, e.g. when API credits run out.
 
+### OpenAI-compatible APIs
+
+`providers.openai.base_url` points the `openai` provider at another
+OpenAI-compatible API, such as DeepSeek. The API must support OpenAI's
+[Responses API](https://platform.openai.com/docs/api-reference/responses)
+(`POST /responses`): one that only speaks Chat Completions
+(`/chat/completions`) won't work. Set the model as well: login only picks
+one on OpenAI itself.
+
+```yaml
+providers:
+  openai: {base_url: https://api.deepseek.com, model: deepseek-v4-pro, effort: high}
+spend:
+  prices:
+    deepseek-v4-pro: {input: 1.32, cached: 0.044, output: 3.96}
+    deepseek-flash: {input: 0.30, cached: 0.006, output: 1.20}
+```
+
+```sh
+printf '%s\n' "$DEEPSEEK_API_KEY" | ackn4th login --provider openai
+```
+
+The base URL is read only from `config.yaml`, never from the environment.
+It must be https (http only to `localhost`). The key is stored for that
+host alone: after a change to `base_url`, sign in again, and OpenAI's key
+never goes anywhere else. APIs that return reasoning as text (DeepSeek)
+show it live, and it goes back with each later request, as they require
+once tools are in play.
+
 ## Code
 
 ```
@@ -108,6 +138,7 @@ provider.go    the provider-neutral interface every adapter implements
 claude/        Anthropic API (Messages, prompt caching, server-side compaction)
 gemini/        Gemini API (AI Studio key or Vertex AI)
 openai/        OpenAI Responses API (stateless; model probing: PickModel)
+deepseek/      DeepSeek API (OpenAI-compatible Responses API, stateless, API key)
 claudecode/    local Claude Code as the model loop, with its own tools off
 cliagent/      Codex, Cursor and Copilot, run inside the OS sandbox
 clis/          the agent CLIs' install checks and sign-in commands

@@ -19,6 +19,7 @@ elsewhere.
 | `watch-task <task>` | Follow a running task live (ctrl+c detaches) |
 | `stop-task <task>` | Gracefully stop a running task (foreground or background) |
 | `resume-task <task> [--rounds n] [--max-cost dollars] [--note "…"] [--provider p] [-d]` | Continue a stopped/failed task (`--provider` moves its agents, e.g. to `claude-code`; `--max-cost` lets it spend that much more), or attach to a running one |
+| `message-team <task> ["message"] [--to role]` | Message a running task's agents without stopping it: each gets the message with its next request to its model, ahead of teammates' messages. A team that had agreed it was done must agree again once it's read |
 | `follow-up <task> ["prompt"] [--rounds n] [--max-cost dollars] [-d]` | Give a task that isn't running (completed too) more work: the same agents continue with their conversations and the workspace, every agent gets the prompt, and all must declare done again |
 | `list-tasks [--all]` | Table of tasks, by name: the 20 latest, or all, with tokens and estimated cost |
 | `rename-task <task> <name>` | Give a task a new name (works while it runs) |
@@ -30,6 +31,10 @@ elsewhere.
 | `trust [dir]` / `trust --list` / `untrust [dir]` | Manage the directories agents may work in |
 | `roles [name]` | List [roles](../../roles/README.md) or show one |
 | `roles add <name>` / `roles edit <name>` / `roles import <file\|url>…` / `roles remove <name>` | Write your own roles, edit any (an edited built-in becomes yours), import role files, or remove yours ([roles](../../roles/README.md#your-own-roles)) |
+| `skills [name]` | List your [skills](../skill/README.md) and the roles using each, or show one |
+| `skills import <file\|url>…` / `skills add <name>` / `skills edit <name>` / `skills remove <name>` | Copy skill files into your library (never re-fetched), write or edit one, or remove one ([skills](../skill/README.md#the-library)) |
+| `skills attach <skill> <role>…` / `skills detach <skill> <role>…` | Give roles a skill for good, or take it off ([skills](../skill/README.md#attached-to-a-role-for-good)) |
+| `skills attach <skill> --task <task>` / `skills detach <skill> --task <task>` | Give one task's agents a skill, or take it off, from its next resume or follow-up ([skills](../skill/README.md#attached-to-a-task-for-that-task)) |
 | `config` / `config init` | Show the effective [config](../config/README.md) / write defaults |
 | `spend` | Estimated spending today and this month, in all and by provider, beside the [caps](../task/README.md#spending-caps) |
 | `voice on\|off\|install\|uninstall\|test\|status\|list` | The dashboard's [voice](../voice/README.md) |
@@ -48,6 +53,7 @@ Shared flags for `start-task` and `run-agent`:
 | `--repo owner/name` | Work in a GitHub repository: cloned with `gh` into `default_workspace_root`, or reused |
 | `--branch b` | Work on branch `b`: checked out, fetched from GitHub, or created |
 | `--draft-pr` | When the task completes, open a draft pull request with the agents' changes |
+| `--skills a,b` | [Skills](../skill/README.md#attached-to-a-task-for-that-task) from your library every agent in the task follows, on top of its role's |
 | `-r, --rounds n` / `--forever` | Round limit; `0` or `--forever` = until consensus |
 | `--max-cost dollars` | Cap the task's spending (default: `spend.per_task`; see [spending caps](../task/README.md#spending-caps)) |
 | `-d, --detach` | Run in the background |

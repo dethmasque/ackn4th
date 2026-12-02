@@ -2,8 +2,6 @@ package dash
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -11,6 +9,8 @@ import (
 
 	"github.com/dethmasque/ackn4th/internal/event"
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/ui"
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 // The activity tab has a cursor: ↑↓ select an event and enter opens it,
@@ -41,6 +41,68 @@ func eventIdx(l *Live, agent int) []int {
 	return out
 }
 
+// source is whose events the activity log shows besides an agent's.
+type source int
+
+const (
+	srcAgent  source = iota // m.agent's, or everyone's when it is -1
+	srcYou                  // the person's: follow-ups and messages
+	srcSystem               // ackn4th's own: task and round markers, notices
+)
+
+// filterPos is the activity filter's place in its cycle: all, you,
+// ackn4th, then each agent.
+func (m *model) filterPos() int {
+	switch {
+	case m.src == srcYou:
+		return 1
+	case m.src == srcSystem:
+		return 2
+	case m.agent < 0:
+		return 0
+	}
+	return m.agent + 3
+}
+
+func (m *model) setFilterPos(p int) {
+	m.src, m.agent = srcAgent, -1
+	switch {
+	case p == 1:
+		m.src = srcYou
+	case p == 2:
+		m.src = srcSystem
+	case p >= 3:
+		m.agent = p - 3
+	}
+}
+
+// logIdx is eventIdx for the activity log's filter, which may be the
+// person or ackn4th rather than an agent.
+func (m *model) logIdx(l *Live) []int {
+	if m.src == srcAgent {
+		return eventIdx(l, m.agent)
+	}
+	var out []int
+	for i, e := range l.Events {
+		if e.Agent != 0 {
+			continue
+		}
+		if e.ByUser() == (m.src == srcYou) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// logEvents is the activity log's events under its filter.
+func (m *model) logEvents(l *Live) []event.Event {
+	var out []event.Event
+	for _, i := range m.logIdx(l) {
+		out = append(out, l.Events[i])
+	}
+	return out
+}
+
 // selected is the activity cursor's place in a list of n events: the
 // newest while following.
 func (m *model) selected(n int) int {
@@ -57,7 +119,7 @@ func (m *model) moveEvent(d int) {
 	if l == nil {
 		return
 	}
-	n := len(eventIdx(l, m.agent))
+	n := len(m.logIdx(l))
 	if n == 0 {
 		return
 	}
@@ -71,7 +133,7 @@ func (m *model) openDetail() {
 	if l == nil {
 		return
 	}
-	idx := eventIdx(l, m.agent)
+	idx := m.logIdx(l)
 	if len(idx) == 0 {
 		return
 	}
@@ -103,7 +165,7 @@ func (m *model) detailKey(k string) {
 			break
 		}
 		// The previous or next event in the list the cursor walks.
-		idx := eventIdx(l, m.agent)
+		idx := m.logIdx(l)
 		pos := 0
 		for i, at := range idx {
 			if at <= m.open.at {
@@ -221,7 +283,7 @@ func (m *model) detailBox(w, h int) string {
 	inner := bw - 6
 	if m.open.task {
 		t := l.Task
-		head := []string{"", " " + pDim(t.ID+" · "+string(t.Status)+" · started "+t.CreatedAt.Local().Format("Jan 2 15:04")+" · in ") + pLime(tildePath(t.Workspace)), ""}
+		head := []string{"", " " + pDim(t.ID+" · "+string(t.Status)+" · started "+t.CreatedAt.Local().Format("Jan 2 15:04")+" · in ") + pLime(workspace.Tilde(t.Workspace)), ""}
 		foot := []string{"", pDim(" ↑↓ scroll  ·  esc closes")}
 		return m.scrollBox(strings.ToUpper(t.Title()), head, m.taskBody(l, inner), foot, bw, h)
 	}
@@ -238,7 +300,7 @@ func (m *model) detailBox(w, h int) string {
 		who = fgp(providerColor(spec.Provider))(spec.Role) + pDim(" · "+spec.Provider+" · "+spec.Model)
 	}
 	head := []string{"", " " + pDim(e.Time.Local().Format("Jan 2 15:04:05")+fmt.Sprintf(" · round %d · ", e.Round)) + who, ""}
-	idx := eventIdx(l, m.agent)
+	idx := m.logIdx(l)
 	pos := 0
 	for i, at := range idx {
 		if at <= m.open.at {
@@ -324,10 +386,10 @@ func (m *model) detailBody(l *Live, at, inner int) (string, []string) {
 		section("WHY IT FAILED", red)
 		words(e.Text)
 		gap()
-		dim("The background runner's own output: " + tildePath(m.opt.Store.LogPath(l.Task.ID)))
+		dim("The background runner's own output: " + workspace.Tilde(m.opt.Store.LogPath(l.Task.ID)))
 		return "TASK FAILED", out
 	case event.TurnEnded:
-		text(fmt.Sprintf("%s in (%s cached) · %s out · context %s", tokens(e.InTok), tokens(e.CacheTok), tokens(e.OutTok), tokens(e.CtxTok)))
+		text(fmt.Sprintf("%s in (%s cached) · %s out · context %s", ui.Tokens(e.InTok), ui.Tokens(e.CacheTok), ui.Tokens(e.OutTok), ui.Tokens(e.CtxTok)))
 		return "TURN ENDED", out
 	}
 	words(cmpOr(e.Text, string(e.Kind)))
@@ -347,7 +409,7 @@ func (m *model) taskBody(l *Live, inner int) []string {
 		section(fmt.Sprintf("FOLLOW-UP %d · round %d", i+1, f.Round), cyan)
 		out = append(out, prose(f.Prompt, inner, pText)...)
 	}
-	out = append(out, "", " "+bold(pLime("WORKSPACE"))+"  "+pText(tildePath(t.Workspace)))
+	out = append(out, "", " "+bold(pLime("WORKSPACE"))+"  "+pText(workspace.Tilde(t.Workspace)))
 	if t.Reason != "" {
 		label, c := "WHY IT STOPPED", amber
 		switch t.Status {
@@ -425,16 +487,6 @@ func (m *model) detailSpoken(l *Live, at, n int) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
-}
-
-// tildePath shortens a path in the home directory to ~/….
-func tildePath(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if rel, err := filepath.Rel(home, p); err == nil && !strings.HasPrefix(rel, "..") {
-			return filepath.Join("~", rel)
-		}
-	}
-	return p
 }
 
 // resultText writes a tool's result in full, wrapped: its summary, then

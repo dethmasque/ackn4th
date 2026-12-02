@@ -13,6 +13,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/event"
 	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/role"
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/internal/spend"
 	"github.com/dethmasque/ackn4th/internal/tools"
 )
@@ -29,8 +30,11 @@ type Runner struct {
 	// Comm is where the state a CLI reads and writes lives: the task
 	// record, the event log and the live preview. It is the controller
 	// when the daemon talks to a remote CLI, and nil means Store.
-	Comm         Backend
-	Roles        *role.Registry
+	Comm  Backend
+	Roles *role.Registry
+	// Skills is the person's skill library, read at task start so edits
+	// reach the next run. Its zero value is an empty library.
+	Skills       skill.Library
 	NewProvider  ProviderFactory
 	AllowedRoots []string
 	MaxSteps     int

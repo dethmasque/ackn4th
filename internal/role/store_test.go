@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,7 @@ import (
 func TestStoreSaveAndLoad(t *testing.T) {
 	s := Store{Dir: filepath.Join(t.TempDir(), "roles")}
 	r := Template("data_scientist")
-	r.Skills, r.Writable = []string{"Python", "SQL"}, []string{"notebooks/**", "*.ipynb"}
+	r.Expertise, r.Skills, r.Writable = []string{"Python", "SQL"}, []string{"sql-style"}, []string{"notebooks/**", "*.ipynb"}
 	if r.Title != "Data Scientist" {
 		t.Errorf("title %q", r.Title)
 	}
@@ -32,8 +33,13 @@ func TestStoreSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Title != "Data Scientist" || len(got.Writable) != 2 || got.Prompt != strings.TrimSpace(r.Prompt) {
+	if got.Title != "Data Scientist" || len(got.Writable) != 2 || got.Prompt != strings.TrimSpace(r.Prompt) ||
+		!slices.Equal(got.Expertise, r.Expertise) || !slices.Equal(got.Skills, r.Skills) || len(got.Labels) != 0 {
 		t.Errorf("round trip: %+v", got)
+	}
+	r.Skills = []string{"Python"}
+	if _, err := s.Save(r, true); err == nil || !strings.Contains(err.Error(), "isn't a skill name") {
+		t.Errorf("a label as a skill: %v", err)
 	}
 	// Read-only roles round-trip with no writable.
 	ro := Template("auditor")
@@ -123,5 +129,28 @@ func TestImport(t *testing.T) {
 	os.WriteFile(local, []byte(file), 0o600)
 	if _, err := Fetch(context.Background(), local); err != nil {
 		t.Error(err)
+	}
+}
+
+// A kebab-case name (a Claude Code subagent file, say) is saved as
+// snake_case, with the file's name: line to match and the rest untouched.
+func TestImportKebabName(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	in := "---\nname: \"code-reviewer\"  # from elsewhere\ndescription: Reviews code.\n---\nReview it. name: code-reviewer stays here.\n"
+	r, p, err := s.SaveFile([]byte(in), "src.md", false)
+	if err != nil || r.Name != "code_reviewer" || r.Renamed != "code-reviewer" || filepath.Base(p) != "code_reviewer.md" {
+		t.Fatalf("%+v %s %v", r, p, err)
+	}
+	got, _ := os.ReadFile(p)
+	want := strings.Replace(in, `"code-reviewer"`, `"code_reviewer"`, 1)
+	if string(got) != want {
+		t.Errorf("saved:\n%s\nwant:\n%s", got, want)
+	}
+	if r, err := Parse(got, p); err != nil || r.Renamed != "" {
+		t.Errorf("the saved file should need no renaming: %+v %v", r, err)
+	}
+	// Only hyphens are converted: anything else still needs fixing.
+	if _, _, err := s.SaveFile([]byte("---\nname: Code-Reviewer\n---\nx\n"), "src.md", false); err == nil || !strings.Contains(err.Error(), "try name: code_reviewer") {
+		t.Errorf("uppercase: %v", err)
 	}
 }

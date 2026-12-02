@@ -40,6 +40,7 @@ type runFlags struct {
 	branch     string
 	draftPR    bool
 	maxCost    float64
+	skills     []string
 }
 
 func (f *runFlags) register(cmd *cobra.Command) {
@@ -55,6 +56,7 @@ func (f *runFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.branch, "branch", "", "git `branch` to work on: checked out, fetched from GitHub, or created from the current commit")
 	cmd.Flags().Float64Var(&f.maxCost, "max-cost", 0, "cap the task's spending at `dollars`, estimated from token counts on billed providers (default: spend.per_task)")
 	cmd.Flags().BoolVar(&f.draftPR, "draft-pr", false, "when the task completes, propose its changes as a draft GitHub pull request (needs gh)")
+	cmd.Flags().StringArrayVar(&f.skills, "skills", nil, "`skills` from your library every agent in the task follows, on top of its role's, e.g. owasp-audit,go-style (see ackn4th skills)")
 	rejectNegative(cmd, "rounds")
 	rejectNegative(cmd, "max-cost")
 }
@@ -216,7 +218,7 @@ By default the whole team runs on one provider (default_provider in
 config.yaml, claude out of the box). That's the fast, cheap setup: agents on
 the same provider, model and effort share one cached copy of the team's
 context (tools, rules, project brief) instead of each paying for its own.
-Set the team's provider with --provider (claude, gemini, openai, claude-code,
+Set the team's provider with --provider (claude, gemini, openai, deepseek, claude-code,
 codex, cursor, copilot), one agent's with --agent, or Claude or Gemini per
 role with --use-claude / --use-gemini; --mix alternates claude, gemini, ...
 When no provider is named and its CLI is signed in, claude runs through
@@ -378,7 +380,7 @@ come from the --profile, then from providers: in config.yaml.`,
 	}
 	f.register(cmd)
 	cmd.Flags().StringVar(&roleName, "role", "", "the agent's `role`, or several for one agent: backend_dev,qa_engineer (see ackn4th roles)")
-	cmd.Flags().StringVar(&prov, "provider", "", "`provider`: claude, gemini, openai, claude-code, codex, cursor, copilot (default: default_provider in config.yaml)")
+	cmd.Flags().StringVar(&prov, "provider", "", "`provider`: claude, gemini, openai, deepseek, claude-code, codex, cursor, copilot (default: default_provider in config.yaml)")
 	cmd.Flags().StringVar(&model, "model", "", "`model` ID, e.g. claude-sonnet-5-5 (default: providers.<provider>.model)")
 	cmd.Flags().StringVar(&effort, "effort", "", "reasoning `level`: low, medium, high, xhigh, max")
 	cmd.Flags().StringVar(&profile, "profile", "", "agent `profile` from agents: in config.yaml")
@@ -405,6 +407,10 @@ func (a *app) launch(ctx context.Context, f *runFlags, args []string, reqs []age
 		if err := remoteVCSErr(f.branch, f.draftPR); err != nil {
 			return err
 		}
+	}
+	skills, err := taskSkills(f.skills) // before asking anything
+	if err != nil {
+		return err
 	}
 	prompt, err := f.readPrompt(args)
 	if errors.Is(err, errNoPrompt) {
@@ -448,7 +454,7 @@ func (a *app) launch(ctx context.Context, f *runFlags, args []string, reqs []age
 	case rounds < 0:
 		rounds = a.cfg.Limits.MaxRounds
 	}
-	tk := &task.Task{ID: id, Name: name, Prompt: prompt, Workspace: dir, Repo: f.repo, Agents: agents, MaxRounds: rounds, MaxCost: f.maxCost, DraftPR: f.draftPR, Branch: f.branch}
+	tk := &task.Task{ID: id, Name: name, Prompt: prompt, Workspace: dir, Repo: f.repo, Agents: agents, MaxRounds: rounds, MaxCost: f.maxCost, DraftPR: f.draftPR, Branch: f.branch, Skills: skills}
 	if f.parallel {
 		if len(agents) < 2 {
 			return errors.New("--parallel needs at least two agents")
@@ -953,6 +959,78 @@ and the task's history carry over.`,
 	return cmd
 }
 
+func messageTeamCmd(a *app) *cobra.Command {
+	var to string
+	cmd := &cobra.Command{
+		Use:     "message-team <task> [message]",
+		GroupID: "tasks",
+		Aliases: []string{"message", "msg"},
+		Short:   "Message a running task's team without stopping their work",
+		Long: `Send a message to the agents of a running task. The task keeps running:
+each agent gets the message with its next request to its model, as soon
+as its current step (a reply, or a command such as a test run) finishes,
+ahead of anything a teammate sent. A team that had agreed
+the task was done has to again once the message has been read.
+
+--to sends the message to all agents with the provided role instead of 
+everyone. To change a task that has finished, use follow-up.`,
+		Example: `  ackn4th message-team k3f9qz "Use the existing logger, not fmt.Println"
+  ackn4th message-team k3f9qz --to code_reviewer "Check the migration too"`,
+		Args: upTo(2, "<task> [message]"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tk, err := a.taskArg(args, func(tk *task.Task) bool { return tk.Status == task.Running })
+			if err != nil {
+				return err
+			}
+			a.backend().Reconcile(tk)
+			if tk.Status != task.Running {
+				return fmt.Errorf("task %s isn't running: give it more work with `ackn4th follow-up %s`", tk.Label(), tk.ID)
+			}
+			if err := checkRecipient(tk, to); err != nil {
+				return err
+			}
+			msg := ""
+			if len(args) > 1 {
+				msg = args[1]
+			}
+			if strings.TrimSpace(msg) == "" {
+				msg, err = a.ask(usageError{errors.New("missing the message")}, "message to the team", nil)
+				if err != nil {
+					return err
+				}
+			}
+			if err := a.messageTeam(tk.ID, to, msg); err != nil {
+				return err
+			}
+			a.term.Println(a.term.Green("✓ "), "sent to ", a.term.Bold(cmp.Or(to, "all")), a.term.Gray(" · each agent gets it with its next request; watch with "), a.term.Lime("ackn4th watch-task "+tk.ID))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&to, "to", "", "send to just this `role` (default: every agent)")
+	return cmd
+}
+
+// messageTeam leaves the person's message for task id's running team, through
+// whichever backend holds the task. A backend that can't carry it says why.
+func (a *app) messageTeam(id, to, text string) error {
+	m, ok := a.backend().(task.TeamMessenger)
+	if !ok {
+		return errors.New("messaging the team mid-task isn't supported by this task backend")
+	}
+	return m.MessageTeam(id, to, text, time.Now())
+}
+
+// checkRecipient checks a message's --to names one of tk's roles.
+func checkRecipient(tk *task.Task, to string) error {
+	if strings.TrimSpace(to) == "" {
+		return nil
+	}
+	if !tk.Addresses(to) {
+		return fmt.Errorf("task %s has no %q agent: use one of %s, or all", tk.Label(), to, strings.Join(tk.Roles(), ", "))
+	}
+	return nil
+}
+
 func followUpCmd(a *app) *cobra.Command {
 	var rounds int
 	var maxCost float64
@@ -1050,7 +1128,7 @@ func (a *app) summaryOf(id string) summaryView {
 	if _, err := os.Stat(p); err != nil {
 		return summaryView{}
 	}
-	return summaryView{path: tildeHome(p)}
+	return summaryView{path: workspace.Tilde(p)}
 }
 
 // move is one agent changing provider.
@@ -1157,12 +1235,16 @@ start of its ID.`,
 				if tk.Status == task.Running && tk.Background {
 					bg = t.Gray(" bg")
 				}
+				skills := "-"
+				if len(tk.Skills) > 0 {
+					skills = t.Lime(ui.Truncate(strings.Join(tk.Skills, ", "), 32))
+				}
 				rows = append(rows, []string{
-					t.Bold(ui.Truncate(tk.Title(), 32)), t.Gray(tk.ID), statusLabel(t, tk.Status) + bg, strings.Join(team, t.Moss(" ⇄ ")), round,
+					t.Bold(ui.Truncate(tk.Title(), 32)), t.Gray(tk.ID), statusLabel(t, tk.Status) + bg, strings.Join(team, t.Moss(" ⇄ ")), skills, round,
 					ui.Tokens(u.InputTokens + u.OutputTokens), costCell(tk.Cost()), ui.Ago(tk.UpdatedAt),
 				})
 			}
-			t.Table([]string{"NAME", "ID", "STATUS", "TEAM", "ROUND", "TOKENS", "COST", "UPDATED"}, rows)
+			t.Table([]string{"NAME", "ID", "STATUS", "TEAM", "SKILLS", "ROUND", "TOKENS", "COST", "UPDATED"}, rows)
 			if !all && len(tasks) > 20 {
 				t.Println(t.Gray(fmt.Sprintf("  … %d more (use --all)", len(tasks)-20)))
 			}

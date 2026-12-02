@@ -425,3 +425,19 @@ func TestGRPCStopsWithAWatchOpen(t *testing.T) {
 		t.Fatal("the controller is still running 10s after being asked to stop, because a client is watching")
 	}
 }
+
+// Messaging a running team has no RPC yet: through a controller it must say
+// so, never report the message as sent, and still refuse a bad id first.
+func TestGRPCMessageTeamIsNotSupportedYet(t *testing.T) {
+	g, err := OpenGRPC("ackn://127.0.0.1:1", t.TempDir())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer g.Close()
+	if err := g.MessageTeam(NewID(), "all", "hello", time.Now()); !errors.Is(err, ErrMessageTeamRemote) {
+		t.Fatalf("MessageTeam: %v, want ErrMessageTeamRemote", err)
+	}
+	if err := g.MessageTeam("../x", "all", "hello", time.Now()); err == nil || errors.Is(err, ErrMessageTeamRemote) {
+		t.Fatalf("a bad id should be refused as such: %v", err)
+	}
+}

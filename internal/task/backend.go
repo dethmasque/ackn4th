@@ -115,6 +115,14 @@ type Artifacts interface {
 	Artifact(id, name string) (string, error)
 }
 
+// TeamMessenger is implemented by a Backend that can hand a running task's
+// team a message from the person mid-task. The file store drops it in the
+// task's mailbox, where the runner collects it; the controller does not carry
+// it over the wire yet (see GRPC.MessageTeam).
+type TeamMessenger interface {
+	MessageTeam(id, to, text string, now time.Time) error
+}
+
 // withoutBackendURL is the environment a spawned runner gets: everything the
 // process that started it had, minus the endpoint. The runner works on the
 // task's own directory here, and inheriting a client's endpoint would make it
@@ -150,14 +158,16 @@ func OpenBackend(dataDir string) (Backend, error) {
 }
 
 var (
-	_ Backend     = (*Store)(nil)
-	_ RunnerPIDer = (*Store)(nil)
-	_ Briefed     = (*Store)(nil)
-	_ Briefed     = (*GRPC)(nil)
-	_ Artifacts   = (*Store)(nil)
-	_ Artifacts   = (*GRPC)(nil)
-	_ Shared      = (*Store)(nil)
-	_ Endpointer  = (*Store)(nil)
+	_ Backend       = (*Store)(nil)
+	_ RunnerPIDer   = (*Store)(nil)
+	_ Briefed       = (*Store)(nil)
+	_ Briefed       = (*GRPC)(nil)
+	_ Artifacts     = (*Store)(nil)
+	_ Artifacts     = (*GRPC)(nil)
+	_ TeamMessenger = (*Store)(nil)
+	_ TeamMessenger = (*GRPC)(nil)
+	_ Shared        = (*Store)(nil)
+	_ Endpointer    = (*Store)(nil)
 )
 
 // The file backend keeps liveness in the flock, so the run markers and

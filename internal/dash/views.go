@@ -11,8 +11,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/dethmasque/ackn4th/internal/event"
+	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/spend"
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/ui"
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 var (
@@ -157,7 +160,7 @@ func (m *model) footer() string {
 	case m.flash != "" && time.Since(m.flashAt) < 4*time.Second:
 		return fill(" "+pAmber("▸ ")+pText(m.flash), m.w, bg0)
 	}
-	keys := [][2]string{{"↑↓", "move"}, {"tab", "panel"}, {"←→", "agent"}, {"⏎", "zoom"}, {"e", "expand"}, {"c", "copy"}, {"1-4", "tabs"}, {"[ ]", "task"}, {"f", "follow"}, {"s", "stop"}, {"r", "resume"}, {"a", "follow-up"}, {"x", "delete"}, {"n", "new"}, {"p", "providers"}, {"R", "roles"}, {"C", "config"}, {"t", "tour"}, {"?", "help"}, {"q", "quit"}}
+	keys := [][2]string{{"↑↓", "move"}, {"tab", "panel"}, {"←→", "agent"}, {"⏎", "zoom"}, {"e", "expand"}, {"c", "copy"}, {"1-4", "tabs"}, {"[ ]", "task"}, {"f", "follow"}, {"s", "stop"}, {"r", "resume"}, {"a", "message / follow-up"}, {"x", "delete"}, {"n", "new"}, {"p", "providers"}, {"R", "roles"}, {"C", "config"}, {"t", "tour"}, {"?", "help"}, {"q", "quit"}}
 	switch {
 	case m.open != nil && m.open.task:
 		keys = [][2]string{{"↑↓", "scroll"}, {"c", "copy it all"}, {"esc", "close"}}
@@ -239,21 +242,16 @@ func (m *model) taskList(w, h int) string {
 	}
 	// A legend and totals at the foot, when there's room.
 	var agents int
-	var in, cached int64
+	var total provider.Usage
 	for _, t := range m.tasks {
-		u := t.Usage()
 		agents += len(t.Agents)
-		in += u.InputTokens
-		cached += u.CachedTokens
+		total.Add(t.Usage())
 	}
 	foot := []string{pFaint(" " + strings.Repeat("─", inner))}
 	foot = append(foot, m.legend(inner)...)
 	foot = append(foot,
 		" "+pDim(fmt.Sprintf("%s · %s", plural(len(m.tasks), "task"), plural(agents, "agent"))),
-		" "+pDim(tokens(in)+" tokens in"))
-	if in > 0 && cached > 0 {
-		foot[len(foot)-1] += pLime(fmt.Sprintf(" · ↯%d%% cached", cached*100/in))
-	}
+		" "+pDim(ui.Tokens(total.InputTokens)+" tokens in")+cachedNote(total))
 	if room := h - 2 - len(lines); room > len(foot) {
 		for i := 0; i < room-len(foot); i++ {
 			lines = append(lines, "")
@@ -429,15 +427,13 @@ func (m *model) overview(l *Live, w, h int) []string {
 	} else {
 		stats += " " + pText(fmt.Sprintf("round %d", t.Round)) + pDim(" · until consensus")
 	}
-	stats += pDim("   " + tokens(u.InputTokens) + " in · " + tokens(u.OutputTokens) + " out")
-	if u.CachedTokens > 0 && u.InputTokens > 0 {
-		stats += pLime(fmt.Sprintf(" · ↯%d%% cached", u.CachedTokens*100/u.InputTokens))
-	}
+	stats += pDim("   " + ui.Tokens(u.InputTokens) + " in · " + ui.Tokens(u.OutputTokens) + " out")
+	stats += cachedNote(u)
 	stats += pDim(costLabel(t.Cost(), t.MaxCost))
 	out = append(out, "", stats)
 	// Where the work is: with --repo it's a clone, not the directory the
 	// task was started from.
-	where := pDim("in ") + pLime(tildePath(t.Workspace))
+	where := pDim("in ") + pLime(workspace.Tilde(t.Workspace))
 	if t.Branch != "" {
 		where += pDim(" on branch ") + pText(t.Branch)
 	}
@@ -604,7 +600,7 @@ func (m *model) card(l *Live, i, cw int) string {
 	var phase, activity string
 	switch {
 	case a.Phase != Idle:
-		phase = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(fmt.Sprintf("  %s · step %d", short(time.Since(a.Since)), a.Steps))
+		phase = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(fmt.Sprintf("  %s · step %d", ui.Duration(time.Since(a.Since)), a.Steps))
 		activity = pText(a.Activity)
 		if s := a.LiveSummary(); s != "" {
 			activity = fgp(pc)(s)
@@ -626,9 +622,9 @@ func (m *model) card(l *Live, i, cw int) string {
 	}
 	ctx := pDim("ctx ")
 	if spec.CompactAt > 0 {
-		ctx += bar(float64(a.Context)/float64(spec.CompactAt), max(6, inner-18), bg1) + pDim(" "+tokens(a.Context)+"/"+tokens(spec.CompactAt))
+		ctx += bar(float64(a.Context)/float64(spec.CompactAt), max(6, inner-18), bg1) + pDim(" "+ui.Tokens(a.Context)+"/"+ui.Tokens(spec.CompactAt))
 	} else {
-		ctx += pDim(tokens(a.Context))
+		ctx += pDim(ui.Tokens(a.Context))
 	}
 	cache := pFaint("↯ —")
 	if u := spec.Usage; u.CachedTokens > 0 && u.InputTokens > 0 {
@@ -649,21 +645,19 @@ func (m *model) card(l *Live, i, cw int) string {
 	return b.String()
 }
 
-func short(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-	}
-	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
-}
-
 func ago(t time.Time) string {
 	if t.IsZero() {
 		return "never"
 	}
-	return short(time.Since(t)) + " ago"
+	return ui.Duration(time.Since(t)) + " ago"
+}
+
+// cachedNote says how much of u's input came from the prompt cache, if any.
+func cachedNote(u provider.Usage) string {
+	if p := u.CachedPercent(); p > 0 {
+		return pLime(fmt.Sprintf(" · ↯%d%% cached", p))
+	}
+	return ""
 }
 
 // filterEvents lists the events worth showing, for one agent (0-based) or
@@ -708,6 +702,9 @@ func (m *model) eventLines(l *Live, e event.Event, w, n int) []string {
 // eventParts is an event's time and who, and what happened.
 func (m *model) eventParts(l *Live, e event.Event) (lead, what string) {
 	who := pDim(fit("ackn4th", 14))
+	if e.ByUser() {
+		who = fgp(cyan)(fit("you", 14))
+	}
 	if e.Agent > 0 && e.Agent <= len(l.Task.Agents) {
 		spec := l.Task.Agents[e.Agent-1]
 		who = fgp(providerColor(spec.Provider))(fit(spec.Role, 14))
@@ -717,6 +714,8 @@ func (m *model) eventParts(l *Live, e event.Event) (lead, what string) {
 		what = pGreen("■ task " + e.Text)
 	case event.FollowUp:
 		what = bold(fgp(cyan)("↪ follow-up ")) + pText(oneLine(e.Text))
+	case event.UserMessage:
+		what = bold(fgp(cyan)("✉ to "+e.Detail+" ")) + pText(oneLine(e.Text))
 	case event.RoundStarted:
 		what = bold(pGreen(fmt.Sprintf("━━━ ROUND %d ━━━", e.Round)))
 	case event.TurnStarted:
@@ -734,7 +733,7 @@ func (m *model) eventParts(l *Live, e event.Event) (lead, what string) {
 	case event.DoneVote:
 		what = bold(pLime("◆ declared done ")) + mdLine(oneLine(e.Text), pDim)
 	case event.TurnEnded:
-		what = pMoss("╰─ ") + pDim(fmt.Sprintf("turn ended · %s in / %s out", tokens(e.InTok), tokens(e.OutTok)))
+		what = pMoss("╰─ ") + pDim(fmt.Sprintf("turn ended · %s in / %s out", ui.Tokens(e.InTok), ui.Tokens(e.OutTok)))
 		if e.CacheTok > 0 && e.InTok > 0 {
 			what += pLime(fmt.Sprintf(" · ↯%d%%", e.CacheTok*100/e.InTok))
 		}
@@ -754,36 +753,53 @@ func (m *model) eventParts(l *Live, e event.Event) (lead, what string) {
 	return pFaint(e.Time.Local().Format("15:04:05")) + " " + pDim(fmt.Sprintf("r%-2d", e.Round)) + " " + who + " ", what
 }
 
-// filterBar shows which agent the log is filtered to.
-func (m *model) filterBar(l *Live) string {
-	var b strings.Builder
-	b.WriteString(pDim("←→ "))
-	for i := -1; i < len(l.Task.Agents); i++ {
-		name, c := "all", lime
-		if i >= 0 {
-			name, c = l.Task.Agents[i].Role, providerColor(l.Task.Agents[i].Provider)
-		}
-		if i == m.agent {
-			b.WriteString(pill(name, c, bg0) + " ")
-		} else {
-			b.WriteString(pill(name, bg2, dim) + " ")
-		}
+// filterBar shows whose events the log is filtered to, in at most w
+// cells: the activity log can show the person's or ackn4th's alone, the
+// messages tab only agents'. When every choice doesn't fit, it shows the
+// selected one and where it is in the cycle.
+func (m *model) filterBar(l *Live, w int) string {
+	type stop struct {
+		name string
+		c    rgb
+		pos  int // m.filterPos's value for it
 	}
+	stops := []stop{{"all", lime, 0}}
+	if m.view == vActivity {
+		stops = append(stops, stop{"you", cyan, 1}, stop{"ackn4th", dim, 2})
+	}
+	for i, a := range l.Task.Agents {
+		stops = append(stops, stop{a.Role, providerColor(a.Provider), i + 3})
+	}
+	cur := m.filterPos()
+	var tail string
 	if m.follow {
-		b.WriteString("  " + pGreen("● following"))
+		tail = "  " + pGreen("● following")
 	} else {
-		b.WriteString("  " + pDim("○ paused · f"))
+		tail = "  " + pDim("○ paused · f")
 	}
 	if m.focusMain && m.view == vActivity {
-		b.WriteString(pDim("  ⏎ details · c copies"))
+		tail += pDim("  ⏎ details · c copies")
 	}
-	return b.String()
+	var all, one strings.Builder
+	for i, s := range stops {
+		if s.pos == cur {
+			all.WriteString(pill(s.name, s.c, bg0) + " ")
+			one.WriteString(pill(s.name, s.c, bg0) + pDim(fmt.Sprintf(" %d/%d ", i+1, len(stops))))
+		} else {
+			all.WriteString(pill(s.name, bg2, dim) + " ")
+		}
+	}
+	bar := pDim("←→ ") + all.String() + tail
+	if width(bar) > w {
+		bar = pDim("←→ ") + one.String() + tail
+	}
+	return bar
 }
 
 func (m *model) activity(l *Live, w, h int) []string {
-	evs := filterEvents(l, m.agent)
+	evs := m.logEvents(l)
 	if len(evs) == 0 {
-		return []string{m.filterBar(l), "", pDim("no activity yet")}
+		return []string{m.filterBar(l, w), "", pDim("no activity yet")}
 	}
 	// Each event wraps onto up to three lines; enter shows the rest.
 	rows, sel := max(1, h-2), m.selected(len(evs))
@@ -825,7 +841,7 @@ func (m *model) activity(l *Live, w, h int) []string {
 	if len(out) > rows {
 		out = out[:rows]
 	}
-	return append([]string{m.filterBar(l), ""}, out...)
+	return append([]string{m.filterBar(l, w), ""}, out...)
 }
 
 func (m *model) messages(l *Live, w, h int) []string {
@@ -845,7 +861,7 @@ func (m *model) messages(l *Live, w, h int) []string {
 	if len(lines) == 0 {
 		lines = []string{pDim("no handoff messages yet")}
 	}
-	return append([]string{m.filterBar(l), ""}, m.scrolled(lines, h-2)...)
+	return append([]string{m.filterBar(l, w), ""}, m.scrolled(lines, h-2)...)
 }
 
 func (m *model) files(l *Live, w int) []string {
@@ -916,10 +932,10 @@ func (m *model) agentDetail(l *Live, w int) []string {
 		settings = append(settings, "effort "+spec.Effort)
 	}
 	if spec.MaxTokens > 0 {
-		settings = append(settings, "max_tokens "+tokens(spec.MaxTokens))
+		settings = append(settings, "max_tokens "+ui.Tokens(spec.MaxTokens))
 	}
 	if spec.CompactAt > 0 {
-		settings = append(settings, "compact @"+tokens(spec.CompactAt))
+		settings = append(settings, "compact @"+ui.Tokens(spec.CompactAt))
 	}
 	if spec.Profile != "" {
 		settings = append(settings, "profile "+spec.Profile)
@@ -929,21 +945,19 @@ func (m *model) agentDetail(l *Live, w int) []string {
 	}
 	now := pill("○ IDLE", bg3, dim)
 	if a.Phase != Idle {
-		now = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(" for "+short(time.Since(a.Since))+" · ") + pText(a.Activity)
+		now = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(" for "+ui.Duration(time.Since(a.Since))+" · ") + pText(a.Activity)
 	} else if a.Voted {
 		now = pill("◆ VOTED DONE", lime, bg0) + pDim(" says the whole task is done")
 	}
 	out = append(out, kv("now", now))
 	u := spec.Usage
-	usage := pText(fmt.Sprintf("%d turns", spec.Turns)) + pDim(fmt.Sprintf(" · %s in / %s out", tokens(u.InputTokens), tokens(u.OutputTokens)))
-	if u.CachedTokens > 0 && u.InputTokens > 0 {
-		usage += pLime(fmt.Sprintf(" · ↯%d%% cached", u.CachedTokens*100/u.InputTokens))
-	}
+	usage := pText(fmt.Sprintf("%d turns", spec.Turns)) + pDim(fmt.Sprintf(" · %s in / %s out", ui.Tokens(u.InputTokens), ui.Tokens(u.OutputTokens)))
+	usage += cachedNote(u)
 	usage += pDim(costLabel(spec.Cost, 0))
 	out = append(out, kv("usage", usage))
-	ctx := pText(tokens(a.Context))
+	ctx := pText(ui.Tokens(a.Context))
 	if spec.CompactAt > 0 {
-		ctx = bar(float64(a.Context)/float64(spec.CompactAt), 24, bg2) + pDim(" "+tokens(a.Context)+"/"+tokens(spec.CompactAt))
+		ctx = bar(float64(a.Context)/float64(spec.CompactAt), 24, bg2) + pDim(" "+ui.Tokens(a.Context)+"/"+ui.Tokens(spec.CompactAt))
 	}
 	if a.Compactions > 0 {
 		ctx += pAmber(fmt.Sprintf(" · compacted %d×", a.Compactions))
@@ -1115,7 +1129,7 @@ var helpRows = [][2]string{
 	{"pgup pgdn g G", "page · top · bottom (and follow)"},
 	{"f", "follow new activity on / off"},
 	{"s  r  x", "stop · resume · delete a task (each asks first)"},
-	{"a", "follow-up: more work for a finished task's team"},
+	{"a", "message a running task's team; on a finished one, a follow-up"},
 	{"n", "new task: agents, models, efforts and a prompt"},
 	{"p  R", "providers (sign in or out) · roles (add, edit, import)"},
 	{"C", "configuration: spending caps, limits, models, voice"},

@@ -220,6 +220,20 @@ func (g *GRPC) CreateWithBrief(t *Task, github string) error {
 	return g.rpcErr(err)
 }
 
+// ErrMessageTeamRemote is what messaging a running team returns through a
+// controller: there is no RPC for it yet.
+var ErrMessageTeamRemote = errors.New("messaging the team mid-task doesn't work when using a controller yet: run message-team on the controller host, or give the task a follow-up once it finishes")
+
+// MessageTeam is a placeholder: the controller has no RPC that drops a
+// message in the daemon's mailbox yet, so it says so instead of pretending the
+// message was sent.
+func (g *GRPC) MessageTeam(id, to, text string, now time.Time) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	return ErrMessageTeamRemote
+}
+
 // Artifact reads one of the task's run files from the controller. A file no
 // run has written yet comes back as ErrNoArtifact, which a caller treats as
 // "nothing to show" rather than a failure: the daemon answers it as NotFound.

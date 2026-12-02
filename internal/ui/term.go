@@ -3,8 +3,10 @@
 package ui
 
 import (
+	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -54,7 +56,6 @@ const (
 	red     = "\x1b[38;5;196m"
 	cyan    = "\x1b[38;5;51m"
 	magenta = "\x1b[38;5;177m"
-	coral   = "\x1b[38;5;209m"
 	gray    = "\x1b[38;5;244m"
 )
 
@@ -76,26 +77,52 @@ func (t *Term) Cyan(s string) string    { return t.style(cyan, s) }
 func (t *Term) Magenta(s string) string { return t.style(magenta, s) }
 func (t *Term) Gray(s string) string    { return t.style(gray, s) }
 
-// ProviderColor gives each provider a stable accent: Claude amber, Gemini
-// cyan, Claude Code coral.
-func (t *Term) ProviderColor(provider, s string) string {
+// Accent colors, as #rrggbb, shared with the dashboard.
+const (
+	AmberHex     = "#ffb347"
+	CyanHex      = "#5ee7ff"
+	CoralHex     = "#dd8a65"
+	TealHex      = "#10a37f"
+	RoyalBlueHex = "#4d6bfe"
+	SkyBlueHex   = "#8cc8ff"
+	SilverHex    = "#e6e6e6"
+	LavenderHex  = "#b48cff"
+	LimeHex      = "#a6ff9e"
+)
+
+// ProviderAccent is each provider's stable accent, as #rrggbb: the CLI
+// and the dashboard both color a provider's agents with it.
+func ProviderAccent(provider string) string {
 	switch provider {
 	case "claude":
-		return t.Amber(s)
+		return AmberHex
 	case "gemini":
-		return t.Cyan(s)
+		return CyanHex
 	case "claude-code":
-		return t.style(coral, s)
+		return CoralHex
 	case "openai":
-		return t.Green(s)
+		return TealHex
+	case "deepseek":
+		return RoyalBlueHex
 	case "codex":
-		return t.style("\x1b[38;2;140;200;255m", s)
+		return SkyBlueHex
 	case "cursor":
-		return t.style("\x1b[38;2;230;230;230m", s)
+		return SilverHex
 	case "copilot":
-		return t.style("\x1b[38;2;180;140;255m", s)
+		return LavenderHex
 	}
-	return t.Magenta(s)
+	return LimeHex
+}
+
+// ProviderColor colors s in the provider's accent.
+func (t *Term) ProviderColor(provider, s string) string {
+	return t.style(truecolor(ProviderAccent(provider)), s)
+}
+
+// truecolor is the foreground escape for a #rrggbb color.
+func truecolor(hex string) string {
+	v, _ := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
+	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", uint8(v>>16), uint8(v>>8), uint8(v))
 }
 
 // Println writes a line.

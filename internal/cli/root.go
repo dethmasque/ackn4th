@@ -22,6 +22,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/provider/claudecode"
 	"github.com/dethmasque/ackn4th/internal/provider/cliagent"
 	"github.com/dethmasque/ackn4th/internal/provider/clis"
+	"github.com/dethmasque/ackn4th/internal/provider/deepseek"
 	"github.com/dethmasque/ackn4th/internal/provider/gemini"
 	"github.com/dethmasque/ackn4th/internal/provider/mock"
 	"github.com/dethmasque/ackn4th/internal/provider/openai"
@@ -229,7 +230,13 @@ func (a *app) providerFor(spec task.AgentSpec) (provider.Provider, error) {
 		if err != nil {
 			return nil, err
 		}
-		return openai.New(openai.Config{APIKey: key, Model: spec.Model, MaxTokens: spec.MaxTokens, Effort: spec.Effort, CompactAt: spec.CompactAt}), nil
+		return openai.New(openai.Config{APIKey: key, Model: spec.Model, MaxTokens: spec.MaxTokens, Effort: spec.Effort, CompactAt: spec.CompactAt, BaseURL: pc.BaseURL}), nil
+	case deepseek.Name:
+		key, err := auth.DeepSeekKey()
+		if err != nil {
+			return nil, err
+		}
+		return deepseek.New(deepseek.Config{APIKey: key, Model: spec.Model, MaxTokens: spec.MaxTokens, Effort: spec.Effort, CompactAt: spec.CompactAt}), nil
 	case clis.CodexName, clis.CursorName, clis.CopilotName:
 		return cliagent.New(auth.CLIDriver(spec.Provider), spec.Model, spec.Effort), nil
 	case claudecode.Name:
@@ -285,8 +292,12 @@ func (a *app) runner() (*task.Runner, error) {
 	// task in flight with "runner exited unexpectedly". Store.Spawn also
 	// strips the endpoint from the runner's environment, so `__run` opens the
 	// same local store.
+	skills, err := skillLibrary()
+	if err != nil {
+		return nil, err
+	}
 	r := &task.Runner{
-		Store: a.store, Comm: a.store, Roles: roles, NewProvider: a.providerFor, AllowedRoots: allowed,
+		Store: a.store, Comm: a.store, Roles: roles, Skills: skills, NewProvider: a.providerFor, AllowedRoots: allowed,
 		Commands: cmds, Hide: hide,
 		MaxSteps: a.cfg.Limits.MaxStepsPerTurn, MaxFileBytes: a.cfg.Limits.MaxFileBytes,
 		// Checked before every model request, so signing out of a
@@ -397,11 +408,11 @@ your own accounts and under each provider's terms. MIT licensed, no warranty.`,
 	// Help lists commands in this order: the order you'd use them in.
 	cobra.EnableCommandSorting = false
 	root.AddCommand(
-		startTaskCmd(a), runAgentCmd(a), dashCmd(a), watchTaskCmd(a), stopTaskCmd(a), resumeTaskCmd(a), followUpCmd(a),
+		startTaskCmd(a), runAgentCmd(a), dashCmd(a), watchTaskCmd(a), stopTaskCmd(a), resumeTaskCmd(a), followUpCmd(a), messageTeamCmd(a),
 		listTasksCmd(a), showTaskCmd(a), renameTaskCmd(a), deleteTaskCmd(a),
 		notesCmd(a), briefCmd(a), trustCmd(a), untrustCmd(a),
 		loginCmd(a), statusCmd(a), logoutCmd(a),
-		rolesCmd(a), configCmd(a), spendCmd(a), walkthroughCmd(a), openPRCmd(a), voiceCmd(a), disableTipsCmd(a), enableTipsCmd(a), versionCmd(), internalRunCmd(a), controllerCmd(a),
+		rolesCmd(a), skillsCmd(a), configCmd(a), spendCmd(a), walkthroughCmd(a), openPRCmd(a), voiceCmd(a), disableTipsCmd(a), enableTipsCmd(a), versionCmd(), internalRunCmd(a), controllerCmd(a),
 	)
 	defer a.closeComm()
 	if cmd, err := root.ExecuteContextC(ctx); err != nil {
@@ -439,7 +450,7 @@ func (a *app) pickOpenAIModel(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	m, err := openai.New(openai.Config{APIKey: key}).PickModel(ctx)
+	m, err := openai.New(openai.Config{APIKey: key, BaseURL: a.cfg.Providers[openai.Name].BaseURL}).PickModel(ctx)
 	if err != nil {
 		return fmt.Errorf("%w for openai, and none could be picked (%v): set one with C in the dashboard (Models) or providers.openai.model", config.ErrNoModel, err)
 	}

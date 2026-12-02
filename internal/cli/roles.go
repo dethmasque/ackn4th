@@ -49,6 +49,25 @@ func editorCmd(path string) (*exec.Cmd, error) {
 // gives up; then the file is restored to before (or removed if it was
 // new). name is the role the file must keep defining.
 func (a *app) editRole(path, name string, before []byte) (*role.Role, error) {
+	var r *role.Role
+	err := a.editFile(path, before, func(data []byte) error {
+		var err error
+		r, err = role.Parse(data, path)
+		if err == nil {
+			err = role.Validate(r)
+		}
+		if err == nil && r.Name != name {
+			err = fmt.Errorf("the file must keep name: %s (to make a copy under another name, use `ackn4th roles add <new> --from %s`)", name, name)
+		}
+		return err
+	})
+	return r, err
+}
+
+// editFile opens path in the editor until check accepts what's saved, or
+// the person gives up; then the file goes back to before (removed, if
+// nil).
+func (a *app) editFile(path string, before []byte, check func([]byte) error) error {
 	restore := func() {
 		if before == nil {
 			os.Remove(path)
@@ -60,30 +79,23 @@ func (a *app) editRole(path, name string, before []byte) (*role.Role, error) {
 		ed, err := editorCmd(path)
 		if err != nil {
 			restore()
-			return nil, err
+			return err
 		}
 		ed.Stdin, ed.Stdout, ed.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := ed.Run(); err != nil {
 			restore()
-			return nil, fmt.Errorf("the editor (%s) failed: %w", ed.Path, err)
+			return fmt.Errorf("the editor (%s) failed: %w", ed.Path, err)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		r, err := role.Parse(data, path)
-		if err == nil {
-			err = role.Validate(r)
-		}
-		if err == nil && r.Name != name {
-			err = fmt.Errorf("the file must keep name: %s (to make a copy under another name, use `ackn4th roles add <new> --from %s`)", name, name)
-		}
-		if err == nil {
-			return r, nil
+		if err = check(data); err == nil {
+			return nil
 		}
 		if a.confirm(err, "edit it again?") != nil {
 			restore()
-			return nil, fmt.Errorf("%w (nothing was changed)", err)
+			return fmt.Errorf("%w (nothing was changed)", err)
 		}
 	}
 }
@@ -130,6 +142,7 @@ does the same.`,
 }
 
 func (a *app) showRole(r *role.Role) {
+	a.warnRoleSkills(r)
 	t := a.term
 	writes := t.Gray("read-only")
 	if !r.ReadOnly() {
@@ -144,15 +157,56 @@ func (a *app) showRole(r *role.Role) {
 	for _, l := range ui.Wrap(r.Summary, t.Width-8) {
 		lines = append(lines, t.Bold(l))
 	}
-	lines = append(lines, "", t.Bold("skills"))
-	for _, l := range ui.Wrap(strings.Join(r.Skills, " · "), t.Width-8) {
-		lines = append(lines, t.Green(l))
+	if len(r.Expertise) > 0 {
+		lines = append(lines, "", t.Bold("expertise"))
+		for _, l := range ui.Wrap(strings.Join(r.Expertise, " · "), t.Width-8) {
+			lines = append(lines, t.Green(l))
+		}
+	}
+	lines = append(lines, "", t.Bold("skills")+t.Gray("  from your library, followed by every agent in this role"))
+	if len(r.Skills) == 0 {
+		lines = append(lines, t.Gray("none: ackn4th skills attach <skill> "+r.Name))
+	}
+	if lib, err := skillLibrary(); err == nil {
+		for _, s := range r.Skills {
+			if sk, err := lib.Get(s); err != nil {
+				lines = append(lines, t.Red("✗ "+s)+t.Gray("  not in your library: tasks leave it out"))
+			} else {
+				lines = append(lines, t.Lime(s)+t.Gray("  "+ui.Truncate(sk.Description, max(10, t.Width-14-len(s)))))
+			}
+		}
 	}
 	lines = append(lines, "", t.Bold("prompt"))
 	for _, l := range ui.Wrap(r.Prompt, t.Width-8) {
 		lines = append(lines, t.Gray(l))
 	}
 	t.Box(strings.ToUpper(r.Title), lines)
+}
+
+// warnRoleSkills points out a role's skills: entries that aren't in the
+// skill library, and labels still written under skills: (now expertise:).
+func (a *app) warnRoleSkills(r *role.Role) {
+	t := a.term
+	if len(r.Labels) > 0 {
+		t.Println(t.Amber("  ! "), r.Name+": ", t.Gray(fmt.Sprintf("skills: [%s] look like labels, so they're read as expertise:; move them there (ackn4th roles edit %s)", strings.Join(r.Labels, ", "), r.Name)))
+	}
+	lib, err := skillLibrary()
+	if err != nil {
+		return
+	}
+	var missing []string
+	for _, s := range r.Skills {
+		if !lib.Has(s) {
+			missing = append(missing, s)
+		}
+	}
+	switch len(missing) {
+	case 0:
+	case 1:
+		t.Println(t.Amber("  ! "), r.Name+": ", t.Gray(fmt.Sprintf("skill %s isn't in your library, so tasks leave it out: import it (ackn4th skills import), or if it's a label, move it to expertise:", missing[0])))
+	default:
+		t.Println(t.Amber("  ! "), r.Name+": ", t.Gray(fmt.Sprintf("skills %s aren't in your library, so tasks leave them out: import them (ackn4th skills import), or if they're labels, move them to expertise:", strings.Join(missing, ", "))))
+	}
 }
 
 // roleKind says where a role comes from.
@@ -190,13 +244,16 @@ func (a *app) listRoles(reg *role.Registry, store role.Store) {
 	for _, err := range reg.Invalid {
 		t.Println(t.Red("  ✗ skipped "), inline(t, err.Error()))
 	}
+	for _, r := range reg.All() {
+		a.warnRoleSkills(r)
+	}
 	t.Println(t.Gray("  details: "), t.Lime("ackn4th roles <name>"), t.Gray("   yours: "+store.Dir))
 	t.Println(t.Gray("  change:  "), t.Lime("ackn4th roles add | edit | import | remove"), t.Gray("   (or R in the dashboard)"))
 }
 
 func roleAddCmd(a *app) *cobra.Command {
 	var title, summary, prompt, promptFile, from string
-	var skills, writable []string
+	var expertise, skills, writable []string
 	var readOnly, edit, force bool
 	cmd := &cobra.Command{
 		Use:   "add <name>",
@@ -257,7 +314,19 @@ Names are lower_snake_case. Using a built-in role's name overrides it.`,
 			if f.Changed("summary") {
 				r.Summary = summary
 			}
+			if f.Changed("expertise") {
+				r.Expertise = expertise
+			}
 			if f.Changed("skills") {
+				lib, err := skillLibrary()
+				if err != nil {
+					return err
+				}
+				for _, s := range skills {
+					if _, err := lib.Get(s); err != nil {
+						return fmt.Errorf("--skills: %w; labels like 'Go' or 'level design' belong in --expertise", err)
+					}
+				}
 				r.Skills = skills
 			}
 			if f.Changed("writable") {
@@ -301,7 +370,8 @@ Names are lower_snake_case. Using a built-in role's name overrides it.`,
 	f := cmd.Flags()
 	f.StringVar(&title, "title", "", "display `name`, e.g. \"Game Designer\"")
 	f.StringVar(&summary, "summary", "", "one `line` describing the role, shown in the roles list")
-	f.StringSliceVar(&skills, "skills", nil, "comma-separated `skills`")
+	f.StringSliceVar(&expertise, "expertise", nil, "comma-separated `labels` for what the role is good at, shown in lists")
+	f.StringSliceVar(&skills, "skills", nil, "comma-separated `skills` from your library, for every agent with the role (see ackn4th skills)")
 	f.StringSliceVar(&writable, "writable", nil, "comma-separated `globs` the role may change, e.g. 'src/**,*.md' (default: everything)")
 	f.BoolVar(&readOnly, "read-only", false, "the role may not change any file")
 	f.StringVarP(&prompt, "prompt", "p", "", "the role's instructions: the `text` of its system prompt")
@@ -416,11 +486,26 @@ func roleImportCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "import <file|url>...",
 		Short: "Import role files from paths or https URLs",
-		Long: `Copy role files into <config>/roles/. Each is a Markdown file with YAML
-front matter, like ` + "`ackn4th roles add`" + ` writes (the format:
-https://github.com/dethmasque/ackn4th/blob/main/roles/README.md). Its name
-comes from the front matter, and it is checked before anything is saved. A GitHub file page
-(github.com/…/blob/…) is read from its raw form.
+		Long: `Copy role files into <config>/roles/. Its name comes from the file, and it
+is checked before anything is saved. A GitHub file page (github.com/…/blob/…)
+is read from its raw form.
+
+A role file is YAML settings between two "---" lines at the top, then the
+role's instructions in Markdown:
+
+  ---
+  name: game_designer # required, snake_case (kebab-case is converted)
+  title: Game Designer # optional, shown in lists
+  summary: Designs levels. # optional, one line
+  expertise: [level design] # optional, shown in lists
+  skills: [balance-sheets] # optional, from your skill library
+  writable: ["design/**"] # optional, may change; omit: read-only
+  ---
+  You design the game's levels… (required: the agent's instructions)
+
+The full reference is under "The file format" in
+https://github.com/dethmasque/ackn4th/blob/main/roles/README.md, and
+` + "`ackn4th roles add <name>`" + ` writes a valid file to start from.
 
 An imported role is instructions your agents will follow: read it first.`,
 		Example: `  ackn4th roles import ./game_designer.md
@@ -449,8 +534,11 @@ An imported role is instructions your agents will follow: read it first.`,
 					continue
 				}
 				note := ""
+				if r.Renamed != "" {
+					note = ", renamed from " + r.Renamed + ": role names are snake_case"
+				}
 				if _, ok := role.Builtin(r.Name); ok {
-					note = ", overriding the built-in"
+					note += ", overriding the built-in"
 				}
 				a.term.Println(a.term.Green("✓ "), "imported ", a.term.Lime(r.Name), a.term.Gray(" ("+path+note+")"))
 			}

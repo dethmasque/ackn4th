@@ -299,3 +299,25 @@ func TestWindowsNames(t *testing.T) {
 		}
 	}
 }
+
+func TestHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for in, want := range map[string]string{
+		home:                             "~",
+		filepath.Join(home, "code", "a"): "~/" + filepath.Join("code", "a"),
+		home + "x":                       home + "x",
+		"/elsewhere":                     "/elsewhere",
+	} {
+		if got := Tilde(in); got != want {
+			t.Errorf("Tilde(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := ExpandHome("~/code"); got != filepath.Join(home, "code") {
+		t.Errorf("ExpandHome = %q", got)
+	}
+	if got := ExpandHome("~bob/code"); got != "~bob/code" {
+		t.Errorf("ExpandHome(~bob) = %q", got)
+	}
+}

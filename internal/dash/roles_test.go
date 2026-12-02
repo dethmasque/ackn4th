@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/dethmasque/ackn4th/internal/role"
 	"github.com/dethmasque/ackn4th/internal/task"
@@ -106,9 +107,17 @@ func TestRolesScreen(t *testing.T) {
 	key(m, "tab")
 	key(m, "tab")
 	typeText(m, "level design, balancing")
-	if !strings.Contains(sp.last(), "") {
-		t.Log(sp.last())
+	if !strings.Contains(sp.last(), "Expertise, text field") {
+		t.Errorf("voice: %q", sp.last())
 	}
+	key(m, "tab")
+	typeText(m, "Level Design") // a label in the skills field is refused
+	key(m, "ctrl+s")
+	if m.roles.edit == nil || !strings.Contains(m.roles.edit.err, "isn't a skill name") {
+		t.Fatalf("a label as a skill: %+v", m.roles.edit)
+	}
+	m.roles.edit.fields[reSkills] = newInput("")
+	m.roles.edit.focus = reSkills
 	key(m, "tab")
 	m.roles.edit.fields[reWritable] = newInput("")
 	typeText(m, "design/**")
@@ -122,7 +131,7 @@ func TestRolesScreen(t *testing.T) {
 	}
 	reg, _ := role.Load(store.Dir)
 	r, err := reg.Get("game_designer")
-	if err != nil || r.Prompt != "You design the game.\nKeep it fun." || !slices.Equal(r.Skills, []string{"level design", "balancing"}) || !slices.Equal(r.Writable, []string{"design/**"}) {
+	if err != nil || r.Prompt != "You design the game.\nKeep it fun." || !slices.Equal(r.Expertise, []string{"level design", "balancing"}) || len(r.Skills) != 0 || !slices.Equal(r.Writable, []string{"design/**"}) {
 		t.Fatalf("saved %+v, %v", r, err)
 	}
 	if !slices.ContainsFunc(m.opt.Roles, func(c Choice) bool { return c.Value == "game_designer" }) {
@@ -183,5 +192,39 @@ func TestRolesScreen(t *testing.T) {
 	key(m, "esc")
 	if m.roles != nil {
 		t.Error("esc should close the screen")
+	}
+}
+
+// The import screen wraps a long error instead of cutting it off, and
+// shows the file format when there's room.
+func TestRoleImportErrorWraps(t *testing.T) {
+	var launched []NewTask
+	opt := formOptions(task.NewStore(t.TempDir()), &launched)
+	opt.RoleAdmin, _ = roleAdmin(t)
+	m := newModel(opt)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	src := filepath.Join(t.TempDir(), "a-rather-long-directory-name", "code-reviewer.md")
+	os.MkdirAll(filepath.Dir(src), 0o700)
+	os.WriteFile(src, []byte("---\nname: Code-Reviewer\ndescription: Reviews code.\n---\nReview it.\n"), 0o600)
+	key(m, "R")
+	key(m, "i")
+	typeText(m, src)
+	m.Update(key(m, "enter")())
+	if m.roles.imp == nil || !strings.Contains(m.roles.imp.err, "try name: code_reviewer") {
+		t.Fatalf("error: %+v", m.roles.imp)
+	}
+	for _, size := range [][2]int{{80, 22}, {120, 40}, {200, 60}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		checkScreen(t, m, size, "")
+		flat := strings.Join(strings.Fields(ansi.Strip(m.render())), " ")
+		if !strings.Contains(flat, "try name: code_reviewer") {
+			t.Errorf("%v: the end of the error is cut off:\n%s", size, ansi.Strip(m.render()))
+		}
+		if format := strings.Contains(flat, "FORMAT"); format != (size[1] >= 34) {
+			t.Errorf("%v: format shown = %v", size, format)
+		}
+		if size[0] == 120 {
+			t.Log("\n" + ansi.Strip(m.render()))
+		}
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +23,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/provider/openai"
 	"github.com/dethmasque/ackn4th/internal/role"
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/ui"
 	"github.com/dethmasque/ackn4th/internal/voice"
 	"github.com/dethmasque/ackn4th/internal/workspace"
 )
@@ -162,10 +162,25 @@ func (a *app) dashOptions(ctx context.Context, focus string, speak *bool) (dash.
 		Resume:   a.resumeBackground,
 		Delete:   func(tk *task.Task) error { return a.backend().Delete(tk.ID) },
 		FollowUp: a.followUpBackground,
-		Launch:   func(req dash.NewTask) (string, error) { return a.dashLaunch(ctx, req) },
-		Login:    loginCommand,
-		Setup:    a.dashSetup(),
-		Voice:    v,
+		Message: func(tk *task.Task, to, text string) error {
+			return a.messageTeam(tk.ID, to, text)
+		},
+		Launch: func(req dash.NewTask) (string, error) { return a.dashLaunch(ctx, req) },
+		Skills: func() []dash.Choice {
+			lib, err := skillLibrary()
+			if err != nil {
+				return nil
+			}
+			all, _ := lib.All()
+			var out []dash.Choice
+			for _, sk := range all {
+				out = append(out, dash.Choice{Value: sk.Name, Note: ui.Truncate(sk.Description, 48)})
+			}
+			return out
+		},
+		Login: loginCommand,
+		Setup: a.dashSetup(),
+		Voice: v,
 
 		RoleAdmin: a.dashRoles(ctx),
 		Settings:  a.dashSettings(firstRun),
@@ -195,7 +210,7 @@ func (a *app) dashOptions(ctx context.Context, focus string, speak *bool) (dash.
 			if err != nil {
 				return false
 			}
-			_, err = workspace.Resolve(expandHome(dir), allowed, false)
+			_, err = workspace.Resolve(workspace.ExpandHome(dir), allowed, false)
 			return err == nil
 		},
 	}
@@ -230,7 +245,16 @@ func (a *app) dashRoles(ctx context.Context) *dash.Roles {
 			return out, invalid, nil
 		},
 		Save: func(r *role.Role, overwrite bool) error {
-			_, err := store.Save(r, overwrite)
+			lib, err := skillLibrary()
+			if err != nil {
+				return err
+			}
+			for _, s := range r.Skills {
+				if _, err := lib.Get(s); err != nil {
+					return fmt.Errorf("skills: %w; labels go in expertise", err)
+				}
+			}
+			_, err = store.Save(r, overwrite)
 			return err
 		},
 		Import: func(src string, overwrite bool) (*role.Role, error) {
@@ -318,6 +342,8 @@ func (a *app) providerState(p string) dash.ProviderState {
 		signedIn = auth.HasGeminiKey() || auth.HasGrant(p)
 	case "openai":
 		signedIn = auth.HasOpenAIKey()
+	case "deepseek":
+		signedIn = auth.HasDeepSeekKey()
 	case "claude":
 		signedIn = auth.HasGrant(p)
 	default:
@@ -332,7 +358,7 @@ func (a *app) providerState(p string) dash.ProviderState {
 		if st.Detail == "" {
 			st.Detail = "ready"
 		}
-	case p == "openai":
+	case p == "openai" || p == "deepseek":
 		st.Detail = "needs an API key"
 	case p == "gemini" && a.cfg.Providers["gemini"].GeminiAuth() == config.GeminiKey:
 		st.Detail = "needs an API key"
@@ -397,7 +423,7 @@ func (a *app) formChoices(opt *dash.Options) error {
 		def = provs[0]
 	}
 	opt.Defaults = dash.FormDefaults{
-		Workspace: tildeHome(cwd),
+		Workspace: workspace.Tilde(cwd),
 		Rounds:    a.cfg.Limits.MaxRounds,
 		MaxCost:   a.cfg.Spend.PerTask,
 		Provider:  def,
@@ -410,10 +436,11 @@ func (a *app) formChoices(opt *dash.Options) error {
 // cliModels are suggested for the agent CLIs; "type a model id…" takes
 // any other.
 var cliModels = map[string][]string{
-	"codex":   {"gpt-5.3-codex", "gpt-5.2"},
-	"cursor":  {"composer-2.5", "gpt-5.3-codex", "claude-opus-5-thinking-high", "gpt-5.2"},
-	"copilot": {"claude-sonnet-5-5", "gpt-5.2"},
-	"openai":  {"gpt-5.2", "gpt-5-mini"},
+	"codex":    {"gpt-5.3-codex", "gpt-5.2"},
+	"cursor":   {"composer-2.5", "gpt-5.3-codex", "claude-opus-5-thinking-high", "gpt-5.2"},
+	"copilot":  {"claude-sonnet-5-5", "gpt-5.2"},
+	"openai":   {"gpt-5.2", "gpt-5-mini"},
+	"deepseek": {"deepseek-flash", "deepseek-v4-pro"},
 }
 
 var claudeModels = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"}
@@ -423,6 +450,7 @@ var providerNotes = map[string]string{
 	"gemini":      "Google",
 	"claude-code": "your Claude plan, via local Claude Code",
 	"openai":      "OpenAI · API key",
+	"deepseek":    "DeepSeek · API key",
 	"codex":       "your ChatGPT plan, via the Codex CLI (sandboxed)",
 	"cursor":      "your Cursor plan, via the Cursor CLI (sandboxed)",
 	"copilot":     "your Copilot plan, via the Copilot CLI (sandboxed)",
@@ -443,6 +471,10 @@ func uniq(ss []string) []string {
 // runner. It checks everything start-task would, but asks nothing: the
 // form already collected the answers.
 func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) {
+	skills, err := taskSkills(req.Skills)
+	if err != nil {
+		return "", err
+	}
 	reqs := make([]agentReq, len(req.Agents))
 	for i, ag := range req.Agents {
 		reqs[i] = agentReq{role: ag.Role, set: config.AgentProfile{Provider: ag.Provider, Model: ag.Model, Effort: ag.Effort}}
@@ -455,7 +487,7 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 		return "", errors.New("parallel needs at least two agents")
 	}
 	id := task.NewID()
-	dir := expandHome(req.Workspace)
+	dir := workspace.ExpandHome(req.Workspace)
 	var resolved string
 	if a.remote() {
 		// The dashboard is the same entry point as start-task, so it resolves
@@ -505,7 +537,7 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 	if err := a.preflight(ctx, agents, false); err != nil {
 		return "", err
 	}
-	tk := &task.Task{ID: id, Name: cmp.Or(req.Name, task.DefaultName(req.Prompt)), Prompt: req.Prompt, Workspace: resolved, Repo: req.Repo, Agents: agents, MaxRounds: req.Rounds, MaxCost: req.MaxCost, DraftPR: req.DraftPR, Branch: req.Branch}
+	tk := &task.Task{ID: id, Name: cmp.Or(req.Name, task.DefaultName(req.Prompt)), Prompt: req.Prompt, Workspace: resolved, Repo: req.Repo, Agents: agents, MaxRounds: req.Rounds, MaxCost: req.MaxCost, DraftPR: req.DraftPR, Branch: req.Branch, Skills: skills}
 	if req.Parallel {
 		tk.Mode = task.ModeParallel
 	}
@@ -554,39 +586,19 @@ func loginCommand(providers []string) *exec.Cmd {
 	return exec.Command(exe, args...)
 }
 
-// expandHome expands a leading ~ to the home directory.
-func expandHome(dir string) string {
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, strings.TrimPrefix(dir, "~"))
-		}
-	}
-	return dir
-}
-
-// tildeHome shortens a path under the home directory to ~/….
-func tildeHome(dir string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return dir
-	}
-	if dir == home {
-		return "~"
-	}
-	if rel, ok := strings.CutPrefix(dir, home+string(filepath.Separator)); ok {
-		return "~/" + rel
-	}
-	return dir
-}
-
 // resumeBackground resumes a stopped task in a background runner, for the
 // dashboard, first moving its agents to prov unless that is empty. It
 // checks what resume-task would, without asking anything.
 // followUpBackground gives tk a follow-up and starts it in the
 // background, for the dashboard.
-func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAgent) error {
+func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAgent, skills []string) error {
 	tk, err := a.backend().Load(tk.ID) // the dashboard's copy is for showing
 	if err != nil {
+		return err
+	}
+	// Only skills the follow-up adds must be in the library: one the task
+	// already names, since removed, mustn't block its follow-ups.
+	if skills, err = taskSkills(skills, tk.Skills...); err != nil {
 		return err
 	}
 	a.backend().Reconcile(tk)
@@ -598,7 +610,7 @@ func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAg
 	if err := tk.AddFollowUp(prompt, -1, time.Now()); err != nil {
 		return err
 	}
-	if err := a.changeTeam(tk, team); err != nil {
+	if err := a.changeTeam(tk, team, skills); err != nil {
 		return err
 	}
 	if err := a.backend().Save(tk); err != nil {
@@ -612,12 +624,15 @@ func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAg
 // latest follow-up so every agent is told. A new role or effort keeps the
 // agent's conversation; a new model starts it fresh (a conversation can't
 // always move between models), with the workspace, notes and the task's
-// history carried over.
-func (a *app) changeTeam(tk *task.Task, team []dash.NewAgent) error {
-	if team == nil {
-		return nil
+// history carried over. skills are the task's skills from now on.
+func (a *app) changeTeam(tk *task.Task, team []dash.NewAgent, skills []string) error {
+	var changes []string
+	if !slices.Equal(skills, tk.Skills) {
+		list := func(s []string) string { return cmp.Or(strings.Join(s, ", "), "none") }
+		changes = append(changes, fmt.Sprintf("the task's skills, which every agent follows, are now: %s (were: %s)", list(skills), list(tk.Skills)))
+		tk.Skills = skills
 	}
-	if len(team) != len(tk.Agents) {
+	if team != nil && len(team) != len(tk.Agents) {
 		return fmt.Errorf("task %s has %d agents, not %d", tk.Label(), len(tk.Agents), len(team))
 	}
 	reg, err := a.roles()
@@ -630,7 +645,6 @@ func (a *app) changeTeam(tk *task.Task, team []dash.NewAgent) error {
 		}
 		return e
 	}
-	var changes []string
 	for i, n := range team {
 		old := tk.Agents[i]
 		if n.Provider != "" && n.Provider != old.Provider {

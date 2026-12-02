@@ -46,7 +46,8 @@ private to ackn4th, so your everyday ant login is never touched. Requests use
 short-lived access tokens that refresh automatically.
 
 OpenAI uses an API key (` + auth.OpenAIKeyURL + `), pasted when asked
-or piped on stdin, and stored like the Gemini key.
+or piped on stdin, and stored like the Gemini key. DeepSeek works the same
+way (` + auth.DeepSeekKeyURL + `).
 
 Gemini, by default, uses an API key from Google AI Studio
 (` + auth.GeminiKeyURL + `): sign in with your Google account, create a
@@ -85,7 +86,7 @@ signed in just checks it still works.`,
 			return err
 		},
 	}
-	cmd.Flags().StringArrayVar(&providers, "provider", nil, "`provider` to sign in to (repeatable): claude, gemini, openai, claude-code, codex, cursor, copilot (default: ask, or all off a terminal)")
+	cmd.Flags().StringArrayVar(&providers, "provider", nil, "`provider` to sign in to (repeatable): claude, gemini, openai, deepseek, claude-code, codex, cursor, copilot (default: ask, or all off a terminal)")
 	cmd.Flags().BoolVar(&reauth, "reauth", false, "sign in again (or replace an API key) even if already authorized")
 	cmd.Flags().StringVar(&gcpProject, "gcp-project", "", "use Gemini on Vertex AI in this GCP `project` instead of an AI Studio key (saved to config.yaml)")
 	cmd.Flags().BoolVar(&pause, "pause", false, "wait for enter before exiting (used by the dashboard)")
@@ -109,6 +110,7 @@ func login(cmd *cobra.Command, a *app, providers []string, reauth bool, gcpProje
 			{"gemini", "Google · AI Studio key (or Vertex AI)"},
 			{"claude-code", "your Claude plan · via your local Claude Code"},
 			{"openai", "OpenAI · API key"},
+			{"deepseek", "DeepSeek · API key"},
 			{"codex", "your ChatGPT plan · via the Codex CLI"},
 			{"cursor", "your Cursor plan · via the Cursor CLI"},
 			{"copilot", "your Copilot plan · via the Copilot CLI"},
@@ -138,9 +140,13 @@ func login(cmd *cobra.Command, a *app, providers []string, reauth bool, gcpProje
 			return err
 		}
 	}
+	// A key piped or redirected in replaces the stored one, as a key typed
+	// at the prompt would. With several providers it couldn't be told
+	// whose it is, so then only --reauth asks.
+	newKey := reauth || (len(sel) == 1 && keyPiped())
 	var verified []string
 	for _, p := range sel {
-		if err := loginProvider(cmd.Context(), a, p, reauth); err != nil {
+		if err := loginProvider(cmd.Context(), a, p, reauth, newKey); err != nil {
 			// The provider's name is already the line's first column.
 			msg := strings.TrimPrefix(err.Error(), p+": ")
 			t.Println(" ", t.Red("✗"), " ", t.ProviderColor(p, fmt.Sprintf("%-11s", p)), " ", inline(t, msg))
@@ -215,13 +221,27 @@ func saveGCPProject(a *app, project string) error {
 
 // loginProvider makes sure p can be used: it runs the sign-in (or asks
 // for the Gemini key) when needed, then verifies with a real API call.
-func loginProvider(ctx context.Context, a *app, p string, reauth bool) error {
+// newKey asks for an API key even when one is stored (reauth, or a key
+// piped in); reauth alone redoes OAuth and CLI sign-ins.
+func loginProvider(ctx context.Context, a *app, p string, reauth, newKey bool) (err error) {
 	t := a.term
 	gc := a.cfg.Providers["gemini"]
 	how := "OAuth grant verified"
+	// A key entered here is kept only if it verifies: otherwise the key it
+	// replaced (or none) goes back, so the next login asks again instead of
+	// re-checking a key that was just rejected.
+	var undo func() error
+	defer func() {
+		if err != nil && undo != nil {
+			if uerr := undo(); uerr != nil {
+				err = errors.Join(err, fmt.Errorf("putting back the previous key: %w", uerr))
+			}
+		}
+	}()
 	switch {
 	case p == "gemini" && gc.GeminiAuth() == config.GeminiKey:
-		if reauth || !auth.HasGeminiKey() {
+		if newKey || !auth.HasGeminiKey() {
+			undo = keepKey(auth.GeminiKey, auth.SaveGeminiKey, auth.ForgetGeminiKey)
 			if err := askGeminiKey(a); err != nil {
 				return err
 			}
@@ -235,12 +255,20 @@ func loginProvider(ctx context.Context, a *app, p string, reauth bool) error {
 		if err := saveGCPProject(a, project); err != nil {
 			return err
 		}
-		return loginProvider(ctx, a, p, reauth)
+		return loginProvider(ctx, a, p, reauth, newKey)
 	case p == "gemini" && gc.GeminiAuth() != config.GeminiVertex:
 		return fmt.Errorf("providers.gemini.auth: %q is not key or vertex", gc.Auth)
 	case p == "openai":
-		if reauth || !auth.HasOpenAIKey() {
+		if newKey || !auth.HasOpenAIKey() {
+			undo = keepKey(auth.OpenAIKey, auth.SaveOpenAIKey, auth.ForgetOpenAIKey)
 			if err := askOpenAIKey(a); err != nil {
+				return err
+			}
+		}
+		how = "API key verified (" + auth.SecretStore() + "; rate-limit aware)"
+	case p == "deepseek":
+		if reauth || !auth.HasDeepSeekKey() {
+			if err := askDeepSeekKey(a); err != nil {
 				return err
 			}
 		}
@@ -334,6 +362,27 @@ func (a *app) chooseOpenAIModel(ctx context.Context, op *openai.Provider) (provi
 	return a.newProvider(openai.Name)
 }
 
+// keepKey remembers the key stored now and returns a func that puts it
+// back, or deletes the key when there was none.
+func keepKey(get func() (string, error), save func(string) error, forget func() error) func() error {
+	prev, err := get()
+	if err != nil {
+		return forget
+	}
+	return func() error { return save(prev) }
+}
+
+// keyPiped reports whether stdin is a pipe or a file, i.e. a key is being
+// handed in. A terminal or /dev/null (a script just checking the stored
+// key) is not.
+func keyPiped() bool {
+	fi, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeNamedPipe != 0 || fi.Mode().IsRegular()
+}
+
 // askGeminiKey reads an AI Studio key without echoing it and stores it in
 // the OS keychain. Keys are never accepted as flags or environment
 // variables, which leak into shell history and child processes.
@@ -349,12 +398,29 @@ func askGeminiKey(a *app) error {
 // askOpenAIKey is askGeminiKey for OpenAI.
 func askOpenAIKey(a *app) error {
 	t := a.term
+	if host := auth.OpenAIHost(); host != "" {
+		return askKey(a, "openai", "API KEY FOR "+strings.ToUpper(host), []string{
+			"providers.openai.base_url points at " + t.Lime(host) + ": paste its API key below",
+			t.Gray("(hidden; stored only in your " + auth.SecretStore() + ", for that host alone)"),
+		}, auth.SaveOpenAIKey)
+	}
 	return askKey(a, "openai", "OPENAI API KEY", []string{
 		"1. Open " + t.Lime(auth.OpenAIKeyURL) + " and sign in",
 		"2. Create new secret key " + t.Gray("(a project key with model access is enough)"),
 		"3. Paste it below " + t.Gray("(hidden; stored only in your "+auth.SecretStore()+")"),
 		t.Gray("A ChatGPT plan doesn't include API use: the key's project needs billing."),
 	}, auth.SaveOpenAIKey)
+}
+
+// askDeepSeekKey is askGeminiKey for DeepSeek.
+func askDeepSeekKey(a *app) error {
+	t := a.term
+	return askKey(a, "deepseek", "DEEPSEEK API KEY", []string{
+		"1. Open " + t.Lime(auth.DeepSeekKeyURL) + " and sign in",
+		"2. Create new API key",
+		"3. Paste it below " + t.Gray("(hidden; stored only in your "+auth.SecretStore()+")"),
+		t.Gray("The API is billed per token: top up your balance first."),
+	}, auth.SaveDeepSeekKey)
 }
 
 // askKey reads an API key without echoing it, or from piped stdin, and
@@ -472,7 +538,7 @@ done with them.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringSliceVar(&only, "provider", nil, "sign out of just this `provider` (repeatable): claude, gemini, openai, claude-code, codex, cursor, copilot")
+	cmd.Flags().StringSliceVar(&only, "provider", nil, "sign out of just this `provider` (repeatable): claude, gemini, openai, deepseek, claude-code, codex, cursor, copilot")
 	return cmd
 }
 
@@ -488,13 +554,13 @@ func forgetProvider(a *app, p string) {
 	revoked, keyErr := forget(p)
 	if revoked != nil {
 		t.Println(t.Amber("! "), revoked.Error())
-	} else if p != "openai" {
+	} else if p != "openai" && p != "deepseek" {
 		t.Println(t.Green("✓ "), name, " grant revoked")
 	}
 	switch {
 	case keyErr != nil:
 		t.Println(t.Amber("! "), keyErr.Error())
-	case p == "gemini" || p == "openai":
+	case p == "gemini" || p == "openai" || p == "deepseek":
 		t.Println(t.Green("✓ "), name, " API key deleted from "+auth.SecretStore())
 	}
 }
@@ -507,6 +573,8 @@ func forget(p string) (revokeErr, keyErr error) {
 		keyErr = auth.ForgetGeminiKey()
 	case "openai":
 		keyErr = auth.ForgetOpenAIKey()
+	case "deepseek":
+		keyErr = auth.ForgetDeepSeekKey()
 	}
 	return revokeErr, keyErr
 }

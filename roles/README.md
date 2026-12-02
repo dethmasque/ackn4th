@@ -2,8 +2,8 @@
 
 [← README](../README.md)
 
-Each agent plays a role: instructions (its system prompt), skills, and the
-paths it may change. 18 built-in roles live here as Markdown files with
+Each agent plays a role: instructions (its system prompt), the paths it may
+change, and any [skills](../internal/skill/README.md) you've attached. 18 built-in roles live here as Markdown files with
 YAML front matter, embedded in the binary:
 
 `product_manager` · `tech_lead` · `software_architect` · `backend_dev` ·
@@ -37,7 +37,7 @@ the built-in back.
 ```sh
 # add: give it as flags…
 ackn4th roles add game_designer --title "Game Designer" \
-  --skills "level design,balancing" --writable 'design/**,*.md' \
+  --expertise "level design,balancing" --writable 'design/**,*.md' \
   --prompt "You design the game's mechanics and levels. …"
 # …from another role…
 ackn4th roles add strict_reviewer --from code_reviewer --edit
@@ -59,7 +59,7 @@ ackn4th roles remove strict_reviewer
 
 | Command | Flags |
 | --- | --- |
-| `roles add <name>` | `--title`, `--summary`, `--skills a,b`, `--writable 'glob,glob'` (default: everything), `--read-only`, `-p/--prompt` or `--prompt-file f` (`-` for stdin), `--from <role>`, `--edit`, `--force` |
+| `roles add <name>` | `--title`, `--summary`, `--expertise a,b`, `--skills a,b` (from your [skill library](../internal/skill/README.md)), `--writable 'glob,glob'` (default: everything), `--read-only`, `-p/--prompt` or `--prompt-file f` (`-` for stdin), `--from <role>`, `--edit`, `--force` |
 | `roles edit <name>` | needs a terminal; a role that isn't valid when you close the editor can be edited again, or nothing changes |
 | `roles import <file\|url>…` | `--force` |
 | `roles remove <name>` | `--yes` (needed without a terminal) |
@@ -73,7 +73,7 @@ import`, never open an editor or ask anything.
 yours overriding a built-in.
 
 - **`a`** adds a role and **`e`** (or `⏎`) edits one, in an editor inside
-  the dashboard: name, title, summary, skills, writable paths and the
+  the dashboard: name, title, summary, expertise, skills, writable paths and the
   instructions. `tab` moves between fields, `ctrl+s` saves, `esc` cancels.
   Editing a built-in saves your copy.
 - **`i`** imports a role from a path or https URL.
@@ -93,17 +93,75 @@ every role the same way.
 
 ## The file format
 
+A role file is plain text, saved as `<name>.md`, in two parts:
+
+1. **Front matter:** a block of YAML settings between two lines that are
+   exactly `---`. It must be at the very top of the file.
+2. **Instructions:** everything after the closing `---`, written in
+   Markdown. This is what the agent is told to do: its system prompt for
+   the role.
+
 ```markdown
 ---
-name: game_designer           # lower_snake_case; the file is <name>.md
+name: game_designer
 title: Game Designer
-summary: "One line for `ackn4th roles`."
-skills: [level design, balancing]
-writable: ["design/**", "*.md"]   # gitignore-style globs; omit for read-only
+summary: "Designs the game's mechanics and levels."
+expertise: [level design, balancing]
+skills: [game-balance-sheets]
+writable: ["design/**", "*.md"]
 ---
-The instructions: what the agent should do, what it cares about, how it
-works with the rest of the team, and what "done" means for it.
+You are the team's game designer. You own the game's mechanics and level
+design: write them down in design/, keep them consistent, and check that
+what the developers build matches them.
+
+You're done when every mechanic the task touches is described in design/
+and the implementation follows it.
 ```
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `name` | yes | The role's ID, used in `--roles` and `@role`. lower_snake_case: lowercase letters, digits and `_`, starting with a letter (`game_designer`, not `Game-Designer`). A kebab-case name such as `game-designer` (the style Claude Code subagent files use) is converted to `game_designer` when you import the file, and the saved copy says so. Not a command word: `add`, `edit`, `import`, `remove`, `show`, `help`. A name that matches a built-in role overrides it. |
+| `title` | no | The display name, e.g. `Game Designer`. Defaults to the name. |
+| `summary` | no | One line shown in `ackn4th roles` and the dashboard. |
+| `expertise` | no | Short labels describing what the role is good at, shown in `ackn4th roles`. A YAML list: `[level design, balancing]`. For information only, not seen by agents. |
+| `skills` | no | [Skills](../internal/skill/README.md) from your library that every agent in this role follows, in every task: kebab-case names, `[game-balance-sheets]`. `ackn4th skills attach` and `detach` change this list for you. |
+| `writable` | no | The paths this role may create, change or delete, as gitignore-style globs relative to the workspace: `["**"]` for everything, `["design/**", "*.md"]` for some. Leave it out and the role is **read-only**: it can read and search, and its output is its messages. |
+| *(the instructions)* | yes | What the agent should do, what it cares about, how it works with the rest of the team, and what "done" means for it. |
+
+Other fields are ignored.
+
+**`skills:` used to be labels.** Before skills existed, `skills:` held
+what `expertise:` holds now. Entries that aren't skill names (`level
+design`, `Go`) are still read as expertise, and `ackn4th roles` suggests
+moving them. In a file with no `expertise:`, one such entry means the
+whole list was written as labels, so one-word lowercase ones (`testing`)
+are read as expertise too, not as skills missing from your library. A
+list of only one-word labels, with no `expertise:`, looks like skill
+names: `ackn4th roles` reports them as skills that aren't in your
+library, so move them to `expertise:`. Saving a role from the dashboard or with `skills
+attach` writes the labels under `expertise:` for you, but rewrites the
+file, so comments in it are lost.
+
+**YAML tips.** Put quotes around a value that contains `: `, or starts
+with `[`, `{`, `*`, `#` or a backtick: `summary: "Fix: the flaky tests"`.
+Quote globs: `writable: ["**/*.md"]`, since a value starting with `*` means
+something else in YAML.
+
+**Common mistakes**, and what ackn4th says about them:
+
+| Mistake | Message |
+| --- | --- |
+| Nothing before the instructions, or the first line isn't `---` | `no front matter at the top` |
+| The second `---` line is missing | `the front matter has no closing "---" line` |
+| A `name` like `Game-Designer` or `game designer` (`game-designer` is converted for you) | `isn't lower_snake_case … try name: game_designer` |
+| No `name:` at all | `the front matter has no name` |
+| Nothing after the closing `---` | `no instructions after the front matter` |
+| An unquoted `: ` inside a value | `the front matter isn't valid YAML: line N: …` (N is the line in the file) |
+
+The quickest way to a valid file is to have ackn4th write one: `ackn4th
+roles add <name>` opens a template in your editor, and `ackn4th roles add
+<name> --from code_reviewer --edit` starts from a copy of another role. The
+built-in roles in this directory are examples of the format too.
 
 Every role is checked before it is saved, imported or edited:
 

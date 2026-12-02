@@ -5,19 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/dethmasque/ackn4th/internal/fetch"
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/roles"
 )
 
@@ -56,13 +54,18 @@ func Builtin(name string) (*Role, bool) {
 // Validate checks a role before it is saved, beyond what Parse checks.
 func Validate(r *Role) error {
 	if !validName.MatchString(r.Name) {
-		return fmt.Errorf("invalid role name %q: use lower_snake_case, starting with a letter", r.Name)
+		return errors.New(nameError(r.Name))
 	}
 	if slices.Contains(reserved, r.Name) {
 		return fmt.Errorf("%q is reserved for a command: pick another name", r.Name)
 	}
 	if strings.TrimSpace(r.Prompt) == "" {
 		return errors.New("the prompt is empty: it is the role's instructions to the agent")
+	}
+	for _, s := range r.Skills {
+		if !skill.ValidName(s) {
+			return fmt.Errorf("skill %q isn't a skill name: skills are kebab-case, e.g. go-style (labels like Go or level design go in expertise)", s)
+		}
 	}
 	for _, w := range r.Writable {
 		if w == "" || strings.HasPrefix(w, "/") || filepath.IsAbs(w) || slices.Contains(strings.Split(filepath.ToSlash(w), "/"), "..") {
@@ -75,12 +78,13 @@ func Validate(r *Role) error {
 // Marshal writes r as a role file.
 func Marshal(r *Role) ([]byte, error) {
 	front := struct {
-		Name     string   `yaml:"name"`
-		Title    string   `yaml:"title,omitempty"`
-		Summary  string   `yaml:"summary,omitempty"`
-		Skills   []string `yaml:"skills,omitempty,flow"`
-		Writable []string `yaml:"writable,omitempty,flow"`
-	}{r.Name, r.Title, r.Summary, r.Skills, r.Writable}
+		Name      string   `yaml:"name"`
+		Title     string   `yaml:"title,omitempty"`
+		Summary   string   `yaml:"summary,omitempty"`
+		Expertise []string `yaml:"expertise,omitempty,flow"`
+		Skills    []string `yaml:"skills,omitempty,flow"`
+		Writable  []string `yaml:"writable,omitempty,flow"`
+	}{r.Name, r.Title, r.Summary, r.Expertise, r.Skills, r.Writable}
 	y, err := yaml.Marshal(front)
 	if err != nil {
 		return nil, err
@@ -122,8 +126,26 @@ func (s Store) SaveFile(data []byte, source string, overwrite bool) (*Role, stri
 	if err := Validate(r); err != nil {
 		return nil, "", fmt.Errorf("%s: %w", source, err)
 	}
-	p, err := s.write(r.Name, bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), overwrite)
+	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	if r.Renamed != "" {
+		data = renameFront(data, r.Renamed, r.Name)
+	}
+	p, err := s.write(r.Name, data, overwrite)
 	return r, p, err
+}
+
+// renameSkill rewrites the skill's name in its YAML metadata: line from old to name, so
+// the saved file says what ackn4th calls it. Anything else is kept as is.
+func renameFront(data []byte, old, name string) []byte {
+	re := regexp.MustCompile(`(?m)^(name:[ \t]*)(["']?)` + regexp.QuoteMeta(old) + `(["']?)([ \t]*(?:#.*)?)$`)
+	done := false
+	return re.ReplaceAllFunc(data, func(m []byte) []byte {
+		if done {
+			return m
+		}
+		done = true
+		return re.ReplaceAll(m, []byte("${1}${2}"+name+"${3}${4}"))
+	})
 }
 
 func (s Store) write(name string, data []byte, overwrite bool) (string, error) {
@@ -162,62 +184,20 @@ func (s Store) Remove(name string) error {
 	return err
 }
 
-var blobRE = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/blob/(.+)$`)
-
 // Fetch reads a role file to import: a local path, or an https URL. A
 // github.com page for a file (…/blob/…) is read from its raw form.
 func Fetch(ctx context.Context, src string) ([]byte, error) {
-	if !strings.Contains(src, "://") {
-		f, err := os.Open(src)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return readCapped(f, src)
-	}
-	u, err := url.Parse(src)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, fmt.Errorf("%s: import from a file or an https:// URL", src)
-	}
-	if m := blobRE.FindStringSubmatch(src); m != nil {
-		src = "https://raw.githubusercontent.com/" + m[1] + "/" + m[2] + "/" + m[3]
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", src, resp.Status)
-	}
-	return readCapped(resp.Body, src)
-}
-
-func readCapped(r io.Reader, src string) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, MaxSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > MaxSize {
-		return nil, fmt.Errorf("%s: larger than %d KiB, so not a role file", src, MaxSize>>10)
-	}
-	return data, nil
+	return fetch.Get(ctx, src, MaxSize, "role file")
 }
 
 // Template is a starting point for a new role.
 func Template(name string) *Role {
 	return &Role{
-		Name:     name,
-		Title:    titleCase(name),
-		Summary:  "One line on what this role does, shown in `ackn4th roles`.",
-		Skills:   []string{},
-		Writable: []string{"**"},
+		Name:      name,
+		Title:     titleCase(name),
+		Summary:   "One line on what this role does, shown in `ackn4th roles`.",
+		Expertise: []string{},
+		Writable:  []string{"**"},
 		Prompt: "You are the team's " + strings.ReplaceAll(name, "_", " ") + ".\n\n" +
 			"Describe what this role cares about, how it works with the rest of the team,\n" +
 			"and what \"done\" means for it. Agents read this as their instructions.",

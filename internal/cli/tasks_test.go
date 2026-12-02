@@ -144,14 +144,14 @@ func TestChangeTeam(t *testing.T) {
 		{Role: "backend_dev", Provider: "claude", Model: "claude-opus-5-5", Effort: "high"},
 		{Role: "qa_engineer", Provider: "claude", Model: "claude-opus-5-5", Effort: "high"},
 	}
-	if err := a.changeTeam(tk, same); err != nil || tk.FollowUps[0].Changes != nil {
+	if err := a.changeTeam(tk, same, nil); err != nil || tk.FollowUps[0].Changes != nil {
 		t.Fatalf("no change: %v %v", err, tk.FollowUps[0].Changes)
 	}
 	team := []dash.NewAgent{
 		{Role: "backend_dev+tech_lead", Provider: "claude", Model: "claude-opus-5-5", Effort: "max"},
 		{Role: "qa_engineer", Provider: "claude", Model: "claude-sonnet-5-5", Effort: "high"},
 	}
-	if err := a.changeTeam(tk, team); err != nil {
+	if err := a.changeTeam(tk, team, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, q := tk.Agents[0], tk.Agents[1]
@@ -167,13 +167,20 @@ func TestChangeTeam(t *testing.T) {
 			t.Errorf("want %q in %q", w, ch)
 		}
 	}
+	tk.FollowUps[0].Changes = nil
+	if err := a.changeTeam(tk, nil, []string{"owasp-audit"}); err != nil || !slices.Equal(tk.Skills, []string{"owasp-audit"}) {
+		t.Fatalf("skills %v: %v", tk.Skills, err)
+	}
+	if ch := strings.Join(tk.FollowUps[0].Changes, "\n"); !strings.Contains(ch, "the task's skills, which every agent follows, are now: owasp-audit (were: none)") {
+		t.Errorf("every agent should be told the task's skills changed: %q", ch)
+	}
 	bad := [][]dash.NewAgent{
 		team[:1],
 		{team[0], {Role: "qa_engineer", Provider: "gemini", Model: "x"}},
 		{team[0], {Role: "no_such_role", Provider: "claude", Model: "claude-opus-5-5"}},
 	}
 	for i, b := range bad {
-		if err := a.changeTeam(tk, b); err == nil {
+		if err := a.changeTeam(tk, b, nil); err == nil {
 			t.Errorf("%d: should fail", i)
 		}
 	}

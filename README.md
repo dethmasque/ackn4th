@@ -41,7 +41,7 @@ commands (`./ackn4th` from the install directory).
 
 Agents run on your existing plans through their CLIs (**Claude Code**,
 **Codex**, **Cursor**, **Copilot**) or on API keys (**Claude**, **Gemini**,
-**OpenAI**). 
+**OpenAI**, **DeepSeek**). 
 
 > **A hobby project, for hobbyists.** `ackn4th` is for quickly putting together
 > a team of software-development agents that iterates on a prompt until the
@@ -140,7 +140,7 @@ curl -fsSLO "$url/ackn4th_linux_$arch.rpm" && sudo dnf install "./ackn4th_linux_
 curl -fsSLO "$url/ackn4th_linux_$arch.apk" && sudo apk add --allow-untrusted "./ackn4th_linux_$arch.apk"   # Alpine
 ```
 
-**With Go** (1.27.3 or later), on any OS:
+**With Go** (1.27.4 or later), on any OS:
 
 ```sh
 go install github.com/dethmasque/ackn4th/cmd/ackn4th@v0.1.0
@@ -180,6 +180,7 @@ name a provider and its CLI is signed in, `ackn4th` uses the CLI.
 | **Claude** (`claude`) | Anthropic API credits |
 | **Gemini** (`gemini`) | Google AI Studio (free tier) |
 | **OpenAI** (`openai`) | OpenAI API credits |
+| **DeepSeek** (`deepseek`) | DeepSeek API credits |
 
 How to sign in to each, and how to choose models and efforts per agent:
 [internal/provider/README.md](internal/provider/README.md).
@@ -234,6 +235,7 @@ ackn4th login                      # pick providers from a numbered list
 ackn4th start-task --name "Rate limiting" --roles backend_dev,code_reviewer --max-cost 5 \
   "Add rate limiting to the API, with tests"
 ackn4th watch-task "Rate limiting" # follow a task by name (or ID); ctrl+c detaches
+ackn4th message-team 349p4k "Use the existing Redis client" # tell the team (by task ID), without stopping work
 ackn4th logout --provider openai   # sign out of one provider (or all, without --provider)
 ```
 
@@ -242,7 +244,7 @@ Every command, flag and the scripting (CI) mode:
 
 ## Keeping costs in check
 
-Agents on an API key (Claude, Gemini, OpenAI) cost money with every
+Agents on an API key (Claude, Gemini, OpenAI, DeepSeek) cost money with every
 request; agents on your plan through a CLI (Claude Code, Codex, Cursor,
 Copilot) use its limits instead. `ackn4th` estimates what each request 
 costs and can stop a task before it spends more than you allow:
@@ -325,11 +327,13 @@ Each topic lives next to the code it describes:
 | GitHub: issues, repositories, branches, draft pull requests | [internal/github/README.md](internal/github/README.md) | `internal/github/` |
 | Security model: sign-ins, the workspace jail, OS sandboxes | [internal/sandbox/README.md](internal/sandbox/README.md) | `internal/sandbox/`, `internal/workspace/`, `internal/auth/` |
 | Roles: built-in, and adding, editing and importing your own | [roles/README.md](roles/README.md) | `roles/`, `internal/role/` |
+| Skills: a library of instructions to attach to roles and tasks | [internal/skill/README.md](internal/skill/README.md) | `internal/skill/`, `internal/fetch/` |
 | Configuration and where files live | [internal/config/README.md](internal/config/README.md) | `internal/config/` |
 | Spending caps and cost estimates | [internal/task/README.md](internal/task/README.md#spending-caps) | `internal/spend/` |
 | Running in a container | [container/README.md](container/README.md) | `container/` |
 | Developing: build, test, the dev sandbox | [sandbox/README.md](sandbox/README.md) | `justfile`, `sandbox/` |
 | Packaging and releasing | [packaging/README.md](packaging/README.md) | `packaging/` |
+| Fixing Go vulnerabilities (govulncheck) | [docs/security/go-vulnerabilities.md](docs/security/go-vulnerabilities.md) | `go.mod`, `container/Dockerfile`, `justfile` |
 
 The rest of the tree:
 
@@ -337,6 +341,7 @@ The rest of the tree:
 cmd/ackn4th/          main package
 internal/agent/       one agent's turn loop and system prompt
 internal/auth/        OAuth grants (ant / gcloud), keychain API keys (or a tmpfs dir)
+internal/fetch/       reading a role or skill to import, from a path or https URL
 internal/notes/       shared per-project notes
 internal/onboard/     project brief, workspace snapshots, change digests with diffs
 internal/ratelimit/   shared per-key pacing from rate-limit headers

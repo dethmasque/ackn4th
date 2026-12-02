@@ -30,6 +30,7 @@ import (
 
 	"github.com/dethmasque/ackn4th/internal/event"
 	"github.com/dethmasque/ackn4th/internal/provider"
+	"github.com/dethmasque/ackn4th/internal/tools"
 )
 
 // Status is a task's lifecycle state.
@@ -96,7 +97,11 @@ type Task struct {
 	Prompt    string      `json:"prompt"`
 	Workspace string      `json:"workspace"`
 	Agents    []AgentSpec `json:"agents"`
-	Status    Status      `json:"status"`
+	// Skills names skills from the person's library that every agent in
+	// the task follows, on top of its role's own. Like a role's, they're
+	// read from the library each time the task starts or resumes.
+	Skills []string `json:"skills,omitempty"`
+	Status Status   `json:"status"`
 	// Reason explains the current status (stop reason, error, summary).
 	Reason string `json:"reason,omitempty"`
 	// MaxCost caps the task's spending, in dollars over its whole life;
@@ -172,10 +177,14 @@ func (t *Task) OpenTodos() []Todo {
 // ModeParallel runs every agent's turn of a round at the same time.
 const ModeParallel = "parallel"
 
-// Mail is a message from one agent to another, sent with message_teammate.
+// Mail is a message to an agent: from a teammate, sent with
+// message_teammate, or from the person, sent while the task runs.
 type Mail struct {
-	ID    int       `json:"id"`
-	From  int       `json:"from"` // 1-based agent index
+	ID   int `json:"id"`
+	From int `json:"from"` // the sending agent, 1-based; 0 when User
+	// User marks a message from the person. It is set explicitly, never
+	// inferred from From: a zero From on its own is invalid, not the user.
+	User  bool      `json:"user,omitempty"`
 	To    int       `json:"to"`
 	Round int       `json:"round"`
 	Text  string    `json:"text"`
@@ -187,6 +196,20 @@ func (t *Task) Parallel() bool { return t.Mode == ModeParallel && len(t.Agents) 
 
 // Solo reports whether the task has a single agent.
 func (t *Task) Solo() bool { return len(t.Agents) == 1 }
+
+// Roles lists the agents' roles, in team order.
+func (t *Task) Roles() []string {
+	roles := make([]string, len(t.Agents))
+	for i, a := range t.Agents {
+		roles[i] = a.Role
+	}
+	return roles
+}
+
+// Addresses reports whether a message to `to` reaches any agent: one
+// of t's roles, or all/everyone. Callers word the error for their own
+// interface, so they hint with Roles.
+func (t *Task) Addresses(to string) bool { return len(tools.Targets(t.Roles(), to)) > 0 }
 
 // CacheGroups splits the team (0-based agent indexes) into groups that
 // can share one cached prompt prefix: same provider, model and effort.
