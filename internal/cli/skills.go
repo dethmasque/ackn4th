@@ -39,7 +39,7 @@ func skillUsers(reg *role.Registry, name string) []string {
 	return out
 }
 
-const skillsLong = `Skills are instructions an agent follows on top of its role: a project's
+const skillsLong = `Skills are instructions an agent follows on top of its defined role: a project's
 release steps, a framework's conventions, how to write a changelog. They
 live in a library in <config>/skills/, one Markdown file each, and do
 nothing until you attach them:
@@ -177,7 +177,7 @@ A skill file is Markdown instructions, optionally after front matter, the
 Agent Skills SKILL.md shape:
 
   ---
-  name: release-notes # kebab-case; without it, the file's name
+  name: release-notes # kebab-case; defaults to filename, or dirname if SKILL.md
   description: Writes release notes from merged PRs. # optional, one line
   ---
   The instructions the agent follows…
