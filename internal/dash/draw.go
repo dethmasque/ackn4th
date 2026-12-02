@@ -9,6 +9,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/dethmasque/ackn4th/internal/ui"
 )
 
 // rgb is a truecolor value. Bubble Tea downsamples to what the terminal
@@ -31,7 +33,7 @@ func mix(a, b rgb, t float64) rgb {
 }
 
 // The phosphor theme: deep green-black surfaces, a terminal-green accent,
-// and a stable accent per provider.
+// and the providers' accents from ui.ProviderAccent.
 var (
 	bg0    = hex("#050906") // screen
 	bg1    = hex("#0a120c") // panels
@@ -42,19 +44,13 @@ var (
 	dim    = hex("#6b8f74")
 	faint  = hex("#3a5442")
 	green  = hex("#39ff6a")
-	lime   = hex("#a6ff9e")
+	lime   = hex(ui.LimeHex)
 	moss   = hex("#1f9e48")
-	amber  = hex("#ffb347")
-	cyan   = hex("#5ee7ff")
+	amber  = hex(ui.AmberHex)
+	cyan   = hex(ui.CyanHex)
 	violet = hex("#c79bff")
 	// selection is a mouse selection's background.
 	selection = hex("#2c5d8a")
-	coral     = hex("#ff8a65")
-	pink      = hex("#b48cff")
-	skyblue   = hex("#8cc8ff")
-	neutral   = hex("#e6e6e6")
-	grass     = hex("#10a37f")
-	whale     = hex("#4d6bfe")
 	red       = hex("#ff5f6d")
 	white     = hex("#ecfff0")
 )
@@ -97,28 +93,8 @@ var (
 	pWhite = fgp(white)
 )
 
-// providerColor gives each provider a stable accent, as the CLI does.
-func providerColor(p string) rgb {
-	switch p {
-	case "claude":
-		return amber
-	case "gemini":
-		return cyan
-	case "claude-code":
-		return coral
-	case "openai":
-		return grass
-	case "deepseek":
-		return whale
-	case "codex":
-		return skyblue
-	case "cursor":
-		return neutral
-	case "copilot":
-		return pink
-	}
-	return lime
-}
+// providerColor gives each provider a stable accent, the CLI's.
+func providerColor(p string) rgb { return hex(ui.ProviderAccent(p)) }
 
 // pill is a label on a colored background.
 func pill(label string, bgc, fgc rgb) string {
