@@ -213,7 +213,16 @@ func (a *app) dashRoles(ctx context.Context) *dash.Roles {
 			return out, invalid, nil
 		},
 		Save: func(r *role.Role, overwrite bool) error {
-			_, err := store.Save(r, overwrite)
+			lib, err := skillLibrary()
+			if err != nil {
+				return err
+			}
+			for _, s := range r.Skills {
+				if _, err := lib.Get(s); err != nil {
+					return fmt.Errorf("skills: %w; labels go in expertise", err)
+				}
+			}
+			_, err = store.Save(r, overwrite)
 			return err
 		},
 		Import: func(src string, overwrite bool) (*role.Role, error) {

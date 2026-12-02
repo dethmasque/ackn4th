@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,7 @@ import (
 func TestStoreSaveAndLoad(t *testing.T) {
 	s := Store{Dir: filepath.Join(t.TempDir(), "roles")}
 	r := Template("data_scientist")
-	r.Skills, r.Writable = []string{"Python", "SQL"}, []string{"notebooks/**", "*.ipynb"}
+	r.Expertise, r.Skills, r.Writable = []string{"Python", "SQL"}, []string{"sql-style"}, []string{"notebooks/**", "*.ipynb"}
 	if r.Title != "Data Scientist" {
 		t.Errorf("title %q", r.Title)
 	}
@@ -32,8 +33,13 @@ func TestStoreSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Title != "Data Scientist" || len(got.Writable) != 2 || got.Prompt != strings.TrimSpace(r.Prompt) {
+	if got.Title != "Data Scientist" || len(got.Writable) != 2 || got.Prompt != strings.TrimSpace(r.Prompt) ||
+		!slices.Equal(got.Expertise, r.Expertise) || !slices.Equal(got.Skills, r.Skills) || len(got.Labels) != 0 {
 		t.Errorf("round trip: %+v", got)
+	}
+	r.Skills = []string{"Python"}
+	if _, err := s.Save(r, true); err == nil || !strings.Contains(err.Error(), "isn't a skill name") {
+		t.Errorf("a label as a skill: %v", err)
 	}
 	// Read-only roles round-trip with no writable.
 	ro := Template("auditor")

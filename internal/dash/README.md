@@ -173,7 +173,7 @@ twice: API keys are deleted), `r` rechecks.
 
 `R` lists every role, marked built-in, yours, or yours overriding a
 built-in. `a` adds one and `e` (or `⏎`) edits one in an editor inside the
-dashboard: name, title, summary, skills, writable paths and instructions
+dashboard: name, title, summary, expertise, skills, writable paths and instructions
 (`tab` moves, `ctrl+s` saves, `esc` cancels). `i` imports a role file from
 a path or https URL, and `d` (twice) removes one of yours. Saved roles show
 up in the new-task form at once. See [roles](../../roles/README.md).

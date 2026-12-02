@@ -107,9 +107,17 @@ func TestRolesScreen(t *testing.T) {
 	key(m, "tab")
 	key(m, "tab")
 	typeText(m, "level design, balancing")
-	if !strings.Contains(sp.last(), "") {
-		t.Log(sp.last())
+	if !strings.Contains(sp.last(), "Expertise, text field") {
+		t.Errorf("voice: %q", sp.last())
 	}
+	key(m, "tab")
+	typeText(m, "Level Design") // a label in the skills field is refused
+	key(m, "ctrl+s")
+	if m.roles.edit == nil || !strings.Contains(m.roles.edit.err, "isn't a skill name") {
+		t.Fatalf("a label as a skill: %+v", m.roles.edit)
+	}
+	m.roles.edit.fields[reSkills] = newInput("")
+	m.roles.edit.focus = reSkills
 	key(m, "tab")
 	m.roles.edit.fields[reWritable] = newInput("")
 	typeText(m, "design/**")
@@ -123,7 +131,7 @@ func TestRolesScreen(t *testing.T) {
 	}
 	reg, _ := role.Load(store.Dir)
 	r, err := reg.Get("game_designer")
-	if err != nil || r.Prompt != "You design the game.\nKeep it fun." || !slices.Equal(r.Skills, []string{"level design", "balancing"}) || !slices.Equal(r.Writable, []string{"design/**"}) {
+	if err != nil || r.Prompt != "You design the game.\nKeep it fun." || !slices.Equal(r.Expertise, []string{"level design", "balancing"}) || len(r.Skills) != 0 || !slices.Equal(r.Writable, []string{"design/**"}) {
 		t.Fatalf("saved %+v, %v", r, err)
 	}
 	if !slices.ContainsFunc(m.opt.Roles, func(c Choice) bool { return c.Value == "game_designer" }) {

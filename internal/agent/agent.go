@@ -16,6 +16,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/role"
 	"github.com/dethmasque/ackn4th/internal/sandbox"
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/internal/tools"
 )
 
@@ -24,6 +25,9 @@ type Member struct {
 	Role     *role.Role
 	Provider string
 	Model    string
+	// Skills are the instructions from the person's library this agent
+	// follows on top of its role.
+	Skills []*skill.Skill
 }
 
 // Agent is one participant in a task.
@@ -201,6 +205,16 @@ Keep the notes useful to the next agent who has never seen this project. When yo
 		fmt.Fprintf(&o, "# Your role\n\nYou are agent %d on the team: the %s (%s).\n\n", self, r.Title, r.Name)
 	}
 	o.WriteString(strings.TrimSpace(r.Prompt) + "\n")
+	if self >= 1 && self <= len(team) && len(team[self-1].Skills) > 0 {
+		o.WriteString("\n# Your skills\n\nThe person gave you these skills on top of your role. Follow each one where it applies to the task; it doesn't widen what your role may change.\n")
+		for _, sk := range team[self-1].Skills {
+			fmt.Fprintf(&o, "\n## Skill: %s\n\n", sk.Name)
+			if sk.Description != "" {
+				fmt.Fprintf(&o, "%s\n\n", sk.Description)
+			}
+			o.WriteString(strings.TrimSpace(sk.Prompt) + "\n")
+		}
+	}
 	if r.ReadOnly() {
 		o.WriteString("\nYour role is read-only: you can list, read, and search files but not change them. Your output is your messages.\n")
 	} else {

@@ -124,3 +124,36 @@ func TestTextFieldFitsItsWidth(t *testing.T) {
 		}
 	}
 }
+
+// The cursor stays in a long single-line field's view wherever it goes:
+// home, end, and every step between.
+func TestTextFieldKeepsCursorInView(t *testing.T) {
+	in := newInput("Go, API design, distributed systems, observability, incident response")
+	for _, w := range []int{8, 20, 40} {
+		for cur := 0; cur <= len(in.r); cur++ {
+			in.cur = cur
+			got := textField(in, w, true)
+			if cells := width(got); cells != w {
+				t.Fatalf("w=%d cur=%d: field is %d cells, want %d", w, cur, cells, w)
+			}
+			if !cursorShown(got) {
+				t.Errorf("w=%d cur=%d: cursor scrolled out of view: %q", w, cur, ansi.Strip(got))
+			}
+		}
+	}
+}
+
+// cursorShown reports whether s draws a cell on the cursor's lime
+// background. Trimming can keep the color codes but drop the cell.
+func cursorShown(s string) bool {
+	for _, part := range strings.Split(s, lime.bg())[1:] {
+		cell := part // up to the next background change
+		for _, end := range []string{"\x1b[48;", "\x1b[49m"} {
+			cell, _, _ = strings.Cut(cell, end)
+		}
+		if width(cell) > 0 {
+			return true
+		}
+	}
+	return false
+}

@@ -54,6 +54,7 @@ const (
 	reName = iota
 	reTitle
 	reSummary
+	reExpertise
 	reSkills
 	reWritable
 	rePrompt
@@ -61,11 +62,11 @@ const (
 	reSave
 )
 
-var roleFieldNames = []string{"Name", "Title", "Summary", "Skills", "Writable paths", "Instructions", "Cancel", "Save"}
+var roleFieldNames = []string{"Name", "Title", "Summary", "Expertise", "Skills", "Writable paths", "Instructions", "Cancel", "Save"}
 
 type roleEditor struct {
 	isNew   bool
-	fields  [6]input
+	fields  [rePrompt + 1]input
 	focus   int
 	err     string
 	replace bool // ctrl+s again replaces an existing role
@@ -129,6 +130,7 @@ func newRoleEditor(r *role.Role, isNew bool) *roleEditor {
 	e.fields[reName] = newInput(r.Name)
 	e.fields[reTitle] = newInput(r.Title)
 	e.fields[reSummary] = newInput(r.Summary)
+	e.fields[reExpertise] = newInput(strings.Join(r.Expertise, ", "))
 	e.fields[reSkills] = newInput(strings.Join(r.Skills, ", "))
 	e.fields[reWritable] = newInput(strings.Join(r.Writable, ", "))
 	e.fields[rePrompt] = newInput(r.Prompt)
@@ -153,7 +155,8 @@ func (e *roleEditor) role() *role.Role {
 	f := func(i int) string { return strings.TrimSpace(e.fields[i].String()) }
 	return &role.Role{
 		Name: f(reName), Title: f(reTitle), Summary: f(reSummary),
-		Skills: splitList(f(reSkills)), Writable: splitList(f(reWritable)), Prompt: f(rePrompt),
+		Expertise: splitList(f(reExpertise)), Skills: splitList(f(reSkills)),
+		Writable: splitList(f(reWritable)), Prompt: f(rePrompt),
 	}
 }
 
@@ -414,7 +417,7 @@ func (m *model) drawRoles(lines []string) string {
 func (m *model) drawRoleList(add func(...string), inner int) {
 	v := m.roles
 	add("", pText("Each agent plays a role: its instructions, and the paths it may change."), "")
-	rows := max(3, m.h-17)
+	rows := max(3, m.h-18)
 	top := min(max(0, v.idx-rows/2), max(0, len(v.entries)-rows))
 	nameW, kindW := 20, 26
 	for i := top; i < min(len(v.entries), top+rows); i++ {
@@ -435,7 +438,11 @@ func (m *model) drawRoleList(add func(...string), inner int) {
 		if !e.Role.ReadOnly() {
 			writes = "writes " + strings.Join(e.Role.Writable, ", ")
 		}
-		add(pDim(fit(e.Role.Summary, inner)), pFaint(fit(writes, inner)))
+		skills := "no skills"
+		if len(e.Role.Skills) > 0 {
+			skills = "skills " + strings.Join(e.Role.Skills, ", ")
+		}
+		add(pDim(fit(e.Role.Summary, inner)), pFaint(fit(writes, inner)), pFaint(fit(skills, inner)))
 	}
 	for _, bad := range v.invalid {
 		add(pRed(fit("✗ skipped "+bad, inner)))
@@ -478,7 +485,8 @@ func (m *model) drawRoleEditor(add func(...string), inner int) string {
 	row(reName, "lower_snake_case, e.g. game_designer; a built-in's name overrides it")
 	row(reTitle, "")
 	row(reSummary, "")
-	row(reSkills, "comma-separated")
+	row(reExpertise, "labels for people, comma-separated, e.g. Go, API design · agents don't see them")
+	row(reSkills, "skills from your library (ackn4th skills), comma-separated · every agent with the role follows them")
 	row(reWritable, "globs, comma-separated, e.g. src/**, *.md · empty = read-only · ** = everything")
 	add("", bold(pLime("INSTRUCTIONS"))+pDim("   what the agent should do and care about · enter adds a line"))
 	pw := inner - 2
@@ -487,7 +495,7 @@ func (m *model) drawRoleEditor(add func(...string), inner int) string {
 		prompt.cur = 0
 	}
 	plines := editorLines(prompt, pw, e.focus == rePrompt)
-	ph := max(3, min(12, m.h-28))
+	ph := max(3, min(12, m.h-31))
 	if len(plines) > ph {
 		at := cursorLine(prompt, pw)
 		start := min(max(0, at-ph+1), len(plines)-ph)
@@ -567,7 +575,8 @@ var roleFormatExample = []struct{ line, note string }{
 	{"name: game_designer", "required · lower_snake_case; kebab-case is converted"},
 	{"title: Game Designer", "optional · shown in lists"},
 	{"summary: Designs levels.", "optional · one line"},
-	{"skills: [level design]", "optional · labels"},
+	{"expertise: [level design]", "optional · labels for people"},
+	{"skills: [balance-sheets]", "optional · skills from your library"},
 	{`writable: ["design/**"]`, "optional · globs it may change; none = read-only"},
 	{"---", ""},
 	{"You design the game's levels…", "required · the agent's instructions"},
