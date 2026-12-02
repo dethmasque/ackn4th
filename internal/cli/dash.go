@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -191,7 +190,7 @@ func (a *app) dashOptions(ctx context.Context, focus string, speak *bool) (dash.
 			if err != nil {
 				return false
 			}
-			_, err = workspace.Resolve(expandHome(dir), allowed, false)
+			_, err = workspace.Resolve(workspace.ExpandHome(dir), allowed, false)
 			return err == nil
 		},
 	}
@@ -404,7 +403,7 @@ func (a *app) formChoices(opt *dash.Options) error {
 		def = provs[0]
 	}
 	opt.Defaults = dash.FormDefaults{
-		Workspace: tildeHome(cwd),
+		Workspace: workspace.Tilde(cwd),
 		Rounds:    a.cfg.Limits.MaxRounds,
 		MaxCost:   a.cfg.Spend.PerTask,
 		Provider:  def,
@@ -467,7 +466,7 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 	if req.Parallel && len(agents) < 2 {
 		return "", errors.New("parallel needs at least two agents")
 	}
-	dir := expandHome(req.Workspace)
+	dir := workspace.ExpandHome(req.Workspace)
 	allowed, err := a.cfg.AllowedRoots()
 	if err != nil {
 		return "", err
@@ -549,31 +548,6 @@ func loginCommand(providers []string) *exec.Cmd {
 		args = append(args, "--provider", p)
 	}
 	return exec.Command(exe, args...)
-}
-
-// expandHome expands a leading ~ to the home directory.
-func expandHome(dir string) string {
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, strings.TrimPrefix(dir, "~"))
-		}
-	}
-	return dir
-}
-
-// tildeHome shortens a path under the home directory to ~/….
-func tildeHome(dir string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return dir
-	}
-	if dir == home {
-		return "~"
-	}
-	if rel, ok := strings.CutPrefix(dir, home+string(filepath.Separator)); ok {
-		return "~/" + rel
-	}
-	return dir
 }
 
 // resumeBackground resumes a stopped task in a background runner, for the

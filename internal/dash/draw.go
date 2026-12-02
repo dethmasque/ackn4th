@@ -316,17 +316,6 @@ func hardwrap(line string, w int) []string {
 	return strings.Split(ansi.Hardwrap(line, w, true), "\n")
 }
 
-// tokens formats a token count like the CLI: 950, 12.4k, 1.2M.
-func tokens(n int64) string {
-	switch {
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1e6)
-	case n >= 1000:
-		return fmt.Sprintf("%.1fk", float64(n)/1e3)
-	}
-	return fmt.Sprint(n)
-}
-
 // joinColumns places equal-height blocks side by side.
 func joinColumns(blocks ...string) string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, blocks...)

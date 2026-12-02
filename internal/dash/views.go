@@ -11,8 +11,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/dethmasque/ackn4th/internal/event"
+	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/spend"
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/ui"
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 var (
@@ -233,21 +236,16 @@ func (m *model) taskList(w, h int) string {
 	}
 	// A legend and totals at the foot, when there's room.
 	var agents int
-	var in, cached int64
+	var total provider.Usage
 	for _, t := range m.tasks {
-		u := t.Usage()
 		agents += len(t.Agents)
-		in += u.InputTokens
-		cached += u.CachedTokens
+		total.Add(t.Usage())
 	}
 	foot := []string{pFaint(" " + strings.Repeat("─", inner))}
 	foot = append(foot, m.legend(inner)...)
 	foot = append(foot,
 		" "+pDim(fmt.Sprintf("%s · %s", plural(len(m.tasks), "task"), plural(agents, "agent"))),
-		" "+pDim(tokens(in)+" tokens in"))
-	if in > 0 && cached > 0 {
-		foot[len(foot)-1] += pLime(fmt.Sprintf(" · ↯%d%% cached", cached*100/in))
-	}
+		" "+pDim(ui.Tokens(total.InputTokens)+" tokens in")+cachedNote(total))
 	if room := h - 2 - len(lines); room > len(foot) {
 		for i := 0; i < room-len(foot); i++ {
 			lines = append(lines, "")
@@ -423,15 +421,13 @@ func (m *model) overview(l *Live, w, h int) []string {
 	} else {
 		stats += " " + pText(fmt.Sprintf("round %d", t.Round)) + pDim(" · until consensus")
 	}
-	stats += pDim("   " + tokens(u.InputTokens) + " in · " + tokens(u.OutputTokens) + " out")
-	if u.CachedTokens > 0 && u.InputTokens > 0 {
-		stats += pLime(fmt.Sprintf(" · ↯%d%% cached", u.CachedTokens*100/u.InputTokens))
-	}
+	stats += pDim("   " + ui.Tokens(u.InputTokens) + " in · " + ui.Tokens(u.OutputTokens) + " out")
+	stats += cachedNote(u)
 	stats += pDim(costLabel(t.Cost(), t.MaxCost))
 	out = append(out, "", stats)
 	// Where the work is: with --repo it's a clone, not the directory the
 	// task was started from.
-	where := pDim("in ") + pLime(tildePath(t.Workspace))
+	where := pDim("in ") + pLime(workspace.Tilde(t.Workspace))
 	if t.Branch != "" {
 		where += pDim(" on branch ") + pText(t.Branch)
 	}
@@ -598,7 +594,7 @@ func (m *model) card(l *Live, i, cw int) string {
 	var phase, activity string
 	switch {
 	case a.Phase != Idle:
-		phase = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(fmt.Sprintf("  %s · step %d", short(time.Since(a.Since)), a.Steps))
+		phase = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(fmt.Sprintf("  %s · step %d", ui.Duration(time.Since(a.Since)), a.Steps))
 		activity = pText(a.Activity)
 		if s := a.LiveSummary(); s != "" {
 			activity = fgp(pc)(s)
@@ -620,9 +616,9 @@ func (m *model) card(l *Live, i, cw int) string {
 	}
 	ctx := pDim("ctx ")
 	if spec.CompactAt > 0 {
-		ctx += bar(float64(a.Context)/float64(spec.CompactAt), max(6, inner-18), bg1) + pDim(" "+tokens(a.Context)+"/"+tokens(spec.CompactAt))
+		ctx += bar(float64(a.Context)/float64(spec.CompactAt), max(6, inner-18), bg1) + pDim(" "+ui.Tokens(a.Context)+"/"+ui.Tokens(spec.CompactAt))
 	} else {
-		ctx += pDim(tokens(a.Context))
+		ctx += pDim(ui.Tokens(a.Context))
 	}
 	cache := pFaint("↯ —")
 	if u := spec.Usage; u.CachedTokens > 0 && u.InputTokens > 0 {
@@ -643,21 +639,19 @@ func (m *model) card(l *Live, i, cw int) string {
 	return b.String()
 }
 
-func short(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-	}
-	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
-}
-
 func ago(t time.Time) string {
 	if t.IsZero() {
 		return "never"
 	}
-	return short(time.Since(t)) + " ago"
+	return ui.Duration(time.Since(t)) + " ago"
+}
+
+// cachedNote says how much of u's input came from the prompt cache, if any.
+func cachedNote(u provider.Usage) string {
+	if p := u.CachedPercent(); p > 0 {
+		return pLime(fmt.Sprintf(" · ↯%d%% cached", p))
+	}
+	return ""
 }
 
 // filterEvents lists the events worth showing, for one agent (0-based) or
@@ -733,7 +727,7 @@ func (m *model) eventParts(l *Live, e event.Event) (lead, what string) {
 	case event.DoneVote:
 		what = bold(pLime("◆ declared done ")) + mdLine(oneLine(e.Text), pDim)
 	case event.TurnEnded:
-		what = pMoss("╰─ ") + pDim(fmt.Sprintf("turn ended · %s in / %s out", tokens(e.InTok), tokens(e.OutTok)))
+		what = pMoss("╰─ ") + pDim(fmt.Sprintf("turn ended · %s in / %s out", ui.Tokens(e.InTok), ui.Tokens(e.OutTok)))
 		if e.CacheTok > 0 && e.InTok > 0 {
 			what += pLime(fmt.Sprintf(" · ↯%d%%", e.CacheTok*100/e.InTok))
 		}
@@ -932,10 +926,10 @@ func (m *model) agentDetail(l *Live, w int) []string {
 		settings = append(settings, "effort "+spec.Effort)
 	}
 	if spec.MaxTokens > 0 {
-		settings = append(settings, "max_tokens "+tokens(spec.MaxTokens))
+		settings = append(settings, "max_tokens "+ui.Tokens(spec.MaxTokens))
 	}
 	if spec.CompactAt > 0 {
-		settings = append(settings, "compact @"+tokens(spec.CompactAt))
+		settings = append(settings, "compact @"+ui.Tokens(spec.CompactAt))
 	}
 	if spec.Profile != "" {
 		settings = append(settings, "profile "+spec.Profile)
@@ -945,21 +939,19 @@ func (m *model) agentDetail(l *Live, w int) []string {
 	}
 	now := pill("○ IDLE", bg3, dim)
 	if a.Phase != Idle {
-		now = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(" for "+short(time.Since(a.Since))+" · ") + pText(a.Activity)
+		now = pill(m.spin(spinner)+" "+strings.ToUpper(a.Phase.String()), green, bg0) + pDim(" for "+ui.Duration(time.Since(a.Since))+" · ") + pText(a.Activity)
 	} else if a.Voted {
 		now = pill("◆ VOTED DONE", lime, bg0) + pDim(" says the whole task is done")
 	}
 	out = append(out, kv("now", now))
 	u := spec.Usage
-	usage := pText(fmt.Sprintf("%d turns", spec.Turns)) + pDim(fmt.Sprintf(" · %s in / %s out", tokens(u.InputTokens), tokens(u.OutputTokens)))
-	if u.CachedTokens > 0 && u.InputTokens > 0 {
-		usage += pLime(fmt.Sprintf(" · ↯%d%% cached", u.CachedTokens*100/u.InputTokens))
-	}
+	usage := pText(fmt.Sprintf("%d turns", spec.Turns)) + pDim(fmt.Sprintf(" · %s in / %s out", ui.Tokens(u.InputTokens), ui.Tokens(u.OutputTokens)))
+	usage += cachedNote(u)
 	usage += pDim(costLabel(spec.Cost, 0))
 	out = append(out, kv("usage", usage))
-	ctx := pText(tokens(a.Context))
+	ctx := pText(ui.Tokens(a.Context))
 	if spec.CompactAt > 0 {
-		ctx = bar(float64(a.Context)/float64(spec.CompactAt), 24, bg2) + pDim(" "+tokens(a.Context)+"/"+tokens(spec.CompactAt))
+		ctx = bar(float64(a.Context)/float64(spec.CompactAt), 24, bg2) + pDim(" "+ui.Tokens(a.Context)+"/"+ui.Tokens(spec.CompactAt))
 	}
 	if a.Compactions > 0 {
 		ctx += pAmber(fmt.Sprintf(" · compacted %d×", a.Compactions))

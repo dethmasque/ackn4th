@@ -11,7 +11,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 // NewTask is what the new-task form asks the host to start.
@@ -318,7 +320,7 @@ func (f *form) repoWhere(repo string, w int) string {
 	if exists {
 		head = "← not used; reuses the clone "
 	}
-	path := tildePath(dir)
+	path := workspace.Tilde(dir)
 	return pDim(head) + pLime(ansi.TruncateLeft(path, max(0, width(path)-(w-width(head))), "…"))
 }
 
@@ -623,14 +625,14 @@ func (f *form) openSkills() {
 	if f.opt.Skills != nil {
 		d.choices = f.opt.Skills()
 	}
-	have := splitList(f.skills.String())
+	have := skill.SplitNames(f.skills.String())
 	for _, name := range have {
 		if !slices.ContainsFunc(d.choices, func(c Choice) bool { return c.Value == name }) {
 			d.choices = append(d.choices, Choice{Value: name, Note: "not in your library"})
 		}
 	}
 	if len(d.choices) == 0 {
-		f.err = "your skill library is empty: add one with ackn4th skills import <file|url>"
+		f.err = skill.ErrEmpty.Error()
 		return
 	}
 	for i, c := range d.choices {
@@ -667,7 +669,7 @@ func (f *form) unknownSkills(skills, had []string) error {
 // had keep their order, and new ones follow.
 func (f *form) pickSkills(d *dropdown) {
 	var out []string
-	for _, name := range splitList(f.skills.String()) {
+	for _, name := range skill.SplitNames(f.skills.String()) {
 		if i := slices.IndexFunc(d.choices, func(c Choice) bool { return c.Value == name }); i >= 0 && d.multi[i] && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
@@ -829,7 +831,7 @@ func (f *form) request() (NewTask, error) {
 		DraftPR:   f.draftPR,
 		Repo:      strings.TrimSpace(f.repo.String()),
 		Branch:    strings.TrimSpace(f.branch.String()),
-		Skills:    splitList(f.skills.String()),
+		Skills:    skill.SplitNames(f.skills.String()),
 	}
 	if err := f.unknownSkills(t.Skills, nil); err != nil {
 		f.focusOn(field{kind: "skills"})
@@ -946,7 +948,7 @@ func (f *form) followUp() tea.Cmd {
 	if !changed {
 		team = nil
 	}
-	skills := splitList(f.skills.String())
+	skills := skill.SplitNames(f.skills.String())
 	if err := f.unknownSkills(skills, f.team.Skills); err != nil {
 		f.focusOn(field{kind: "skills"})
 		f.err = err.Error()
@@ -1091,7 +1093,7 @@ func (f *form) render(m *model, w, maxH int) string {
 // renderTeamHead is a follow-up's lines under the prompt: where, and how.
 func (f *form) renderTeamHead(add func(...string), lines *[]string, inner int, focused func(string, int) bool) {
 	t := f.team
-	add(pDim("IN         ") + pLime(ansi.Truncate(tildePath(t.Workspace), inner-11, "…")))
+	add(pDim("IN         ") + pLime(ansi.Truncate(workspace.Tilde(t.Workspace), inner-11, "…")))
 	f.skillsRow(add, lines, inner, focused("skills", 0))
 	add(pDim(fit("Same agents, conversations and workspace; all must declare done again.", inner)),
 		pDim(fit("Change a role, effort or skill freely; a new model starts that agent afresh.", inner)))

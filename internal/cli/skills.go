@@ -157,7 +157,7 @@ func (a *app) skillArg(args []string, lib skill.Library, verb string) (string, e
 		opts = append(opts, option{sk.Name, sk.Description})
 	}
 	if len(opts) == 0 {
-		return "", errors.New("your skill library is empty: import one with `ackn4th skills import <file|url>`")
+		return "", skill.ErrEmpty
 	}
 	picked, err := a.choose(fmt.Errorf("name a skill, e.g. `ackn4th skills %s release-notes`", verb), "SKILLS", opts, false)
 	if err != nil {
@@ -559,15 +559,7 @@ func (a *app) setTaskSkill(tk *task.Task, name string, attach bool) error {
 // once and each in the library, except those in had: skills a task already
 // names, which a run leaves out with a notice if the library lost them.
 func taskSkills(values []string, had ...string) ([]string, error) {
-	var names []string
-	for _, v := range values {
-		v = strings.Trim(strings.TrimSpace(v), "[]")
-		for _, n := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
-			if n = strings.Trim(n, `"' `); n != "" && !slices.Contains(names, n) {
-				names = append(names, n)
-			}
-		}
-	}
+	names := skill.SplitNames(values...)
 	if len(names) == 0 {
 		return nil, nil
 	}

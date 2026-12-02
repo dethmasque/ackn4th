@@ -938,7 +938,7 @@ func (a *app) summaryFile(id string) string {
 	if _, err := os.Stat(p); err != nil {
 		return ""
 	}
-	return tildeHome(p)
+	return workspace.Tilde(p)
 }
 
 // move is one agent changing provider.
@@ -1045,12 +1045,16 @@ start of its ID.`,
 				if tk.Status == task.Running && tk.Background {
 					bg = t.Gray(" bg")
 				}
+				skills := "-"
+				if len(tk.Skills) > 0 {
+					skills = t.Lime(ui.Truncate(strings.Join(tk.Skills, ", "), 32))
+				}
 				rows = append(rows, []string{
-					t.Bold(ui.Truncate(tk.Title(), 32)), t.Gray(tk.ID), statusLabel(t, tk.Status) + bg, strings.Join(team, t.Moss(" ⇄ ")), round,
+					t.Bold(ui.Truncate(tk.Title(), 32)), t.Gray(tk.ID), statusLabel(t, tk.Status) + bg, strings.Join(team, t.Moss(" ⇄ ")), skills, round,
 					ui.Tokens(u.InputTokens + u.OutputTokens), costCell(tk.Cost()), ui.Ago(tk.UpdatedAt),
 				})
 			}
-			t.Table([]string{"NAME", "ID", "STATUS", "TEAM", "ROUND", "TOKENS", "COST", "UPDATED"}, rows)
+			t.Table([]string{"NAME", "ID", "STATUS", "TEAM", "SKILLS", "ROUND", "TOKENS", "COST", "UPDATED"}, rows)
 			if !all && len(tasks) > 20 {
 				t.Println(t.Gray(fmt.Sprintf("  … %d more (use --all)", len(tasks)-20)))
 			}

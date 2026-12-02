@@ -7,6 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 // The configuration screen (C): config.yaml's everyday settings, saved
@@ -251,7 +253,7 @@ func (m *model) drawSettings(lines []string) string {
 	add("")
 	if v.first {
 		add(pText("Welcome to ackn4th. This is how it is set up; change anything now, or later with ")+pLime("C")+pText("."),
-			pDim("Esc continues to the walkthrough. Every setting is in "+tildePath(v.path)+"."), "")
+			pDim("Esc continues to the walkthrough. Every setting is in "+workspace.Tilde(v.path)+"."), "")
 	}
 	// The list scrolls to keep the selection in view; headings take rows.
 	type row struct {
@@ -444,7 +446,7 @@ func (m *model) aboutSettings() string {
 		}
 		s += " The choices: " + strings.Join(cs, ", ") + "."
 	}
-	return s + " Saved as " + it.Key + " in " + tildePath(v.path) + "."
+	return s + " Saved as " + it.Key + " in " + workspace.Tilde(v.path) + "."
 }
 
 func (m *model) settingsOptions() string {

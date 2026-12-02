@@ -166,6 +166,25 @@ type Library struct{ Dir string }
 // ErrExists means a skill by that name is already in the library.
 var ErrExists = errors.New("skill already exists")
 
+// ErrEmpty means the library has no skills yet.
+var ErrEmpty = errors.New("your skill library is empty: import one with `ackn4th skills import <file|url>`")
+
+// SplitNames reads skill names from list values, as --skills and the
+// dashboard's Skills field take them: comma- or space-separated, optionally
+// in [brackets] or quotes, each once, in the order given.
+func SplitNames(values ...string) []string {
+	var names []string
+	for _, v := range values {
+		v = strings.Trim(strings.TrimSpace(v), "[]")
+		for _, n := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+			if n = strings.Trim(n, `"' `); n != "" && !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	return names
+}
+
 // reserved are names that would be shadowed by `ackn4th skills`
 // subcommands.
 var reserved = []string{"add", "edit", "import", "remove", "attach", "detach", "help"}

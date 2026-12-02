@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 // Where the work is. A task's changes stay in its workspace, uncommitted,
@@ -77,7 +78,7 @@ func (m *model) changesNote(l *Live, w int) []string {
 	if t.Status == task.Running || st == nil || st.n <= 0 {
 		return nil
 	}
-	where := tildePath(t.Workspace)
+	where := workspace.Tilde(t.Workspace)
 	elsewhere := ""
 	if cwd, err := os.Getwd(); err == nil && !samePath(cwd, t.Workspace) {
 		elsewhere = ", not in this directory"
@@ -104,7 +105,7 @@ func (m *model) changesSpoken(l *Live) string {
 	if t.Status == task.Running || st == nil || st.n <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" %s changed and not committed, in %s.", plural(st.n, "file"), tildePath(t.Workspace))
+	return fmt.Sprintf(" %s changed and not committed, in %s.", plural(st.n, "file"), workspace.Tilde(t.Workspace))
 }
 
 var pCyan = fgp(cyan)

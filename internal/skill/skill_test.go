@@ -3,6 +3,7 @@ package skill
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,5 +103,15 @@ func TestLibrary(t *testing.T) {
 	}
 	if _, _, err := l.Import([]byte(strings.Repeat("x", MaxSize+1)), "big.md", false, now); err == nil {
 		t.Error("an oversized skill should be refused")
+	}
+}
+
+func TestSplitNames(t *testing.T) {
+	got := SplitNames(`go-style, owasp-audit`, `["release-notes" 'go-style']`, "  ")
+	if want := []string{"go-style", "owasp-audit", "release-notes"}; !slices.Equal(got, want) {
+		t.Errorf("SplitNames = %q, want %q", got, want)
+	}
+	if got := SplitNames(""); got != nil {
+		t.Errorf("SplitNames(\"\") = %q, want nil", got)
 	}
 }

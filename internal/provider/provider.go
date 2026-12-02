@@ -58,6 +58,15 @@ func (u *Usage) Add(u2 Usage) {
 	u.CacheWriteTokens += u2.CacheWriteTokens
 }
 
+// CachedPercent is how much of the input came from the prompt cache, as a
+// whole percentage: 0 with no input or nothing cached.
+func (u Usage) CachedPercent() int64 {
+	if u.CachedTokens <= 0 || u.InputTokens <= 0 {
+		return 0
+	}
+	return u.CachedTokens * 100 / u.InputTokens
+}
+
 // System is an agent's system prompt in two parts. Shared is
 // byte-identical for every agent on a task (team, rules, project brief);
 // Own is the agent's role. Providers send Shared first and cache it, so
