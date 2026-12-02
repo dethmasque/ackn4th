@@ -34,6 +34,7 @@ elsewhere.
 | `skills [name]` | List your [skills](../skill/README.md) and the roles using each, or show one |
 | `skills import <file\|url>…` / `skills add <name>` / `skills edit <name>` / `skills remove <name>` | Copy skill files into your library (never re-fetched), write or edit one, or remove one ([skills](../skill/README.md#the-library)) |
 | `skills attach <skill> <role>…` / `skills detach <skill> <role>…` | Give roles a skill for good, or take it off ([skills](../skill/README.md#attached-to-a-role-for-good)) |
+| `skills attach <skill> --task <task>` / `skills detach <skill> --task <task>` | Give one task's agents a skill, or take it off, from its next resume or follow-up ([skills](../skill/README.md#attached-to-a-task-for-that-task)) |
 | `config` / `config init` | Show the effective [config](../config/README.md) / write defaults |
 | `spend` | Estimated spending today and this month, in all and by provider, beside the [caps](../task/README.md#spending-caps) |
 | `voice on\|off\|install\|uninstall\|test\|status\|list` | The dashboard's [voice](../voice/README.md) |
@@ -52,6 +53,7 @@ Shared flags for `start-task` and `run-agent`:
 | `--repo owner/name` | Work in a GitHub repository: cloned with `gh` into `default_workspace_root`, or reused |
 | `--branch b` | Work on branch `b`: checked out, fetched from GitHub, or created |
 | `--draft-pr` | When the task completes, open a draft pull request with the agents' changes |
+| `--skills a,b` | [Skills](../skill/README.md#attached-to-a-task-for-that-task) from your library every agent in the task follows, on top of its role's |
 | `-r, --rounds n` / `--forever` | Round limit; `0` or `--forever` = until consensus |
 | `--max-cost dollars` | Cap the task's spending (default: `spend.per_task`; see [spending caps](../task/README.md#spending-caps)) |
 | `-d, --detach` | Run in the background |

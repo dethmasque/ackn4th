@@ -24,6 +24,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/provider/openai"
 	"github.com/dethmasque/ackn4th/internal/role"
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/ui"
 	"github.com/dethmasque/ackn4th/internal/voice"
 	"github.com/dethmasque/ackn4th/internal/workspace"
 )
@@ -156,9 +157,21 @@ func (a *app) dashOptions(ctx context.Context, focus string, speak *bool) (dash.
 			return a.store.MessageTeam(tk.ID, to, text, time.Now())
 		},
 		Launch: func(req dash.NewTask) (string, error) { return a.dashLaunch(ctx, req) },
-		Login:  loginCommand,
-		Setup:  a.dashSetup(),
-		Voice:  v,
+		Skills: func() []dash.Choice {
+			lib, err := skillLibrary()
+			if err != nil {
+				return nil
+			}
+			all, _ := lib.All()
+			var out []dash.Choice
+			for _, sk := range all {
+				out = append(out, dash.Choice{Value: sk.Name, Note: ui.Truncate(sk.Description, 48)})
+			}
+			return out
+		},
+		Login: loginCommand,
+		Setup: a.dashSetup(),
+		Voice: v,
 
 		RoleAdmin: a.dashRoles(ctx),
 		Settings:  a.dashSettings(firstRun),
@@ -439,6 +452,10 @@ func uniq(ss []string) []string {
 // runner. It checks everything start-task would, but asks nothing: the
 // form already collected the answers.
 func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) {
+	skills, err := taskSkills(req.Skills)
+	if err != nil {
+		return "", err
+	}
 	reqs := make([]agentReq, len(req.Agents))
 	for i, ag := range req.Agents {
 		reqs[i] = agentReq{role: ag.Role, set: config.AgentProfile{Provider: ag.Provider, Model: ag.Model, Effort: ag.Effort}}
@@ -485,7 +502,7 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 	if err := a.preflight(ctx, agents, false); err != nil {
 		return "", err
 	}
-	tk := &task.Task{ID: task.NewID(), Name: cmp.Or(req.Name, task.DefaultName(req.Prompt)), Prompt: req.Prompt, Workspace: resolved, Agents: agents, MaxRounds: req.Rounds, MaxCost: req.MaxCost, DraftPR: req.DraftPR, Branch: req.Branch}
+	tk := &task.Task{ID: task.NewID(), Name: cmp.Or(req.Name, task.DefaultName(req.Prompt)), Prompt: req.Prompt, Workspace: resolved, Agents: agents, MaxRounds: req.Rounds, MaxCost: req.MaxCost, DraftPR: req.DraftPR, Branch: req.Branch, Skills: skills}
 	if req.Parallel {
 		tk.Mode = task.ModeParallel
 	}
@@ -564,9 +581,14 @@ func tildeHome(dir string) string {
 // checks what resume-task would, without asking anything.
 // followUpBackground gives tk a follow-up and starts it in the
 // background, for the dashboard.
-func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAgent) error {
+func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAgent, skills []string) error {
 	tk, err := a.store.Load(tk.ID) // the dashboard's copy is for showing
 	if err != nil {
+		return err
+	}
+	// Only skills the follow-up adds must be in the library: one the task
+	// already names, since removed, mustn't block its follow-ups.
+	if skills, err = taskSkills(skills, tk.Skills...); err != nil {
 		return err
 	}
 	a.store.Reconcile(tk)
@@ -578,7 +600,7 @@ func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAg
 	if err := tk.AddFollowUp(prompt, -1, time.Now()); err != nil {
 		return err
 	}
-	if err := a.changeTeam(tk, team); err != nil {
+	if err := a.changeTeam(tk, team, skills); err != nil {
 		return err
 	}
 	if err := a.store.Save(tk); err != nil {
@@ -593,12 +615,15 @@ func (a *app) followUpBackground(tk *task.Task, prompt string, team []dash.NewAg
 // latest follow-up so every agent is told. A new role or effort keeps the
 // agent's conversation; a new model starts it fresh (a conversation can't
 // always move between models), with the workspace, notes and the task's
-// history carried over.
-func (a *app) changeTeam(tk *task.Task, team []dash.NewAgent) error {
-	if team == nil {
-		return nil
+// history carried over. skills are the task's skills from now on.
+func (a *app) changeTeam(tk *task.Task, team []dash.NewAgent, skills []string) error {
+	var changes []string
+	if !slices.Equal(skills, tk.Skills) {
+		list := func(s []string) string { return cmp.Or(strings.Join(s, ", "), "none") }
+		changes = append(changes, fmt.Sprintf("the task's skills, which every agent follows, are now: %s (were: %s)", list(skills), list(tk.Skills)))
+		tk.Skills = skills
 	}
-	if len(team) != len(tk.Agents) {
+	if team != nil && len(team) != len(tk.Agents) {
 		return fmt.Errorf("task %s has %d agents, not %d", tk.Label(), len(tk.Agents), len(team))
 	}
 	reg, err := a.roles()
@@ -611,7 +636,6 @@ func (a *app) changeTeam(tk *task.Task, team []dash.NewAgent) error {
 		}
 		return e
 	}
-	var changes []string
 	for i, n := range team {
 		old := tk.Agents[i]
 		if n.Provider != "" && n.Provider != old.Provider {

@@ -41,6 +41,7 @@ type runFlags struct {
 	branch     string
 	draftPR    bool
 	maxCost    float64
+	skills     []string
 }
 
 func (f *runFlags) register(cmd *cobra.Command) {
@@ -56,6 +57,7 @@ func (f *runFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.branch, "branch", "", "git `branch` to work on: checked out, fetched from GitHub, or created from the current commit")
 	cmd.Flags().Float64Var(&f.maxCost, "max-cost", 0, "cap the task's spending at `dollars`, estimated from token counts on billed providers (default: spend.per_task)")
 	cmd.Flags().BoolVar(&f.draftPR, "draft-pr", false, "when the task completes, propose its changes as a draft GitHub pull request (needs gh)")
+	cmd.Flags().StringArrayVar(&f.skills, "skills", nil, "`skills` from your library every agent in the task follows, on top of its role's, e.g. owasp-audit,go-style (see ackn4th skills)")
 	rejectNegative(cmd, "rounds")
 	rejectNegative(cmd, "max-cost")
 }
@@ -402,6 +404,10 @@ func (a *app) chooseRoles(err error, title string, multi bool) ([]string, error)
 
 // launch validates a new task, creates it, and runs it.
 func (a *app) launch(ctx context.Context, f *runFlags, args []string, reqs []agentReq) error {
+	skills, err := taskSkills(f.skills) // before asking anything
+	if err != nil {
+		return err
+	}
 	prompt, err := f.readPrompt(args)
 	if errors.Is(err, errNoPrompt) {
 		prompt, err = a.ask(err, "what should the agents do?", nil)
@@ -444,7 +450,7 @@ func (a *app) launch(ctx context.Context, f *runFlags, args []string, reqs []age
 	case rounds < 0:
 		rounds = a.cfg.Limits.MaxRounds
 	}
-	tk := &task.Task{ID: id, Name: name, Prompt: prompt, Workspace: dir, Agents: agents, MaxRounds: rounds, MaxCost: f.maxCost, DraftPR: f.draftPR, Branch: f.branch}
+	tk := &task.Task{ID: id, Name: name, Prompt: prompt, Workspace: dir, Agents: agents, MaxRounds: rounds, MaxCost: f.maxCost, DraftPR: f.draftPR, Branch: f.branch, Skills: skills}
 	if f.parallel {
 		if len(agents) < 2 {
 			return errors.New("--parallel needs at least two agents")

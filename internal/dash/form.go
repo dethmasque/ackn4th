@@ -3,6 +3,7 @@ package dash
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -29,7 +30,10 @@ type NewTask struct {
 	// MaxCost caps the task's spending in dollars; 0 = the config's
 	// spend.per_task.
 	MaxCost float64
-	Agents  []NewAgent
+	// Skills are skills from the library every agent follows, on top of
+	// its role's.
+	Skills []string
+	Agents []NewAgent
 }
 
 // NewAgent is one agent row of the form.
@@ -207,6 +211,7 @@ type form struct {
 	branch    input
 	rounds    input
 	cost      input // the spending cap, in dollars
+	skills    input // the task's skills, comma-separated
 	trust     bool
 	parallel  bool
 	draftPR   bool
@@ -247,7 +252,7 @@ type followUpMsg struct{ r *resumeReq }
 
 // newFollowUpForm is the form for a follow-up to t.
 func newFollowUpForm(opt *Options, t *task.Task) *form {
-	f := &form{opt: opt, team: t}
+	f := &form{opt: opt, team: t, skills: newInput(strings.Join(t.Skills, ", "))}
 	for _, a := range t.Agents {
 		f.agents = append(f.agents, agentRow{role: a.Role, provider: a.Provider, model: a.Model, effort: a.Effort})
 	}
@@ -340,7 +345,7 @@ func (f *form) rows() [][]field {
 		return [][]field{{{kind: "prompt"}}, {{kind: "cancel"}, {kind: "launch"}}}
 	}
 	if f.team != nil {
-		rows := [][]field{{{kind: "prompt"}}}
+		rows := [][]field{{{kind: "prompt"}}, {{kind: "skills"}}}
 		for i := range f.agents {
 			rows = append(rows, []field{{"role", i}, {"model", i}, {"effort", i}})
 		}
@@ -351,7 +356,7 @@ func (f *form) rows() [][]field {
 	if f.untrusted() {
 		ws = append(ws, field{kind: "trust"})
 	}
-	rows = append(rows, ws, []field{{kind: "repo"}, {kind: "branch"}}, []field{{kind: "mode"}, {kind: "rounds"}, {kind: "cost"}, {kind: "pr"}})
+	rows = append(rows, ws, []field{{kind: "repo"}, {kind: "branch"}}, []field{{kind: "skills"}}, []field{{kind: "mode"}, {kind: "rounds"}, {kind: "cost"}, {kind: "pr"}})
 	for i := range f.agents {
 		rows = append(rows, []field{{"role", i}, {"provider", i}, {"model", i}, {"effort", i}, {"remove", i}})
 	}
@@ -430,6 +435,8 @@ func (f *form) text(x field) (*input, bool) {
 		return &f.rounds, false
 	case "cost":
 		return &f.cost, false
+	case "skills":
+		return &f.skills, false
 	case "model":
 		if e := f.agents[x.agent].editModel; e != nil {
 			return e, false
@@ -573,6 +580,8 @@ func (f *form) activate(cur field) (tea.Cmd, bool) {
 		return nil, true
 	case "launch":
 		return f.launch(), false
+	case "skills":
+		f.openSkills()
 	case "prompt", "name", "workspace", "repo", "branch", "rounds", "cost":
 		f.focus++
 	}
@@ -604,6 +613,71 @@ func (f *form) paste(s string) {
 	in.insert(s)
 	f.err = ""
 	f.focusOn(cur)
+}
+
+// openSkills shows the skills picker: the library's skills, with the
+// task's ticked, and any the field names that the library lacks, so they
+// can be taken off too.
+func (f *form) openSkills() {
+	d := &dropdown{owner: field{kind: "skills"}, multi: map[int]bool{}}
+	if f.opt.Skills != nil {
+		d.choices = f.opt.Skills()
+	}
+	have := splitList(f.skills.String())
+	for _, name := range have {
+		if !slices.ContainsFunc(d.choices, func(c Choice) bool { return c.Value == name }) {
+			d.choices = append(d.choices, Choice{Value: name, Note: "not in your library"})
+		}
+	}
+	if len(d.choices) == 0 {
+		f.err = "your skill library is empty: add one with ackn4th skills import <file|url>"
+		return
+	}
+	for i, c := range d.choices {
+		d.multi[i] = slices.Contains(have, c.Value)
+	}
+	f.drop = d
+}
+
+// unknownSkills reports skills the library lacks, among those not in had
+// (a task's own, which runs leave out if the library lost them), while
+// the form is still open to fix them. Without a library to check against
+// it lets them through, for the host to check.
+func (f *form) unknownSkills(skills, had []string) error {
+	if f.opt.Skills == nil {
+		return nil
+	}
+	lib := f.opt.Skills()
+	var missing []string
+	for _, s := range skills {
+		if !slices.Contains(had, s) && !slices.ContainsFunc(lib, func(c Choice) bool { return c.Value == s }) {
+			missing = append(missing, s)
+		}
+	}
+	switch len(missing) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("no skill %q in your library: ⏎ on Skills lists what's there", missing[0])
+	}
+	return fmt.Errorf("no skills %s in your library: ⏎ on Skills lists what's there", strings.Join(missing, ", "))
+}
+
+// pickSkills sets the skills field from the picker's ticks: the skills it
+// had keep their order, and new ones follow.
+func (f *form) pickSkills(d *dropdown) {
+	var out []string
+	for _, name := range splitList(f.skills.String()) {
+		if i := slices.IndexFunc(d.choices, func(c Choice) bool { return c.Value == name }); i >= 0 && d.multi[i] && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	for i, c := range d.choices {
+		if d.multi[i] && !slices.Contains(out, c.Value) {
+			out = append(out, c.Value)
+		}
+	}
+	f.skills = newInput(strings.Join(out, ", "))
 }
 
 // open shows the dropdown for an agent field.
@@ -698,6 +772,11 @@ func (f *form) dropKey(k string) {
 func (f *form) choose() {
 	d := f.drop
 	f.drop = nil
+	if d.owner.kind == "skills" {
+		f.pickSkills(d)
+		f.err = ""
+		return
+	}
 	a := &f.agents[d.owner.agent]
 	v := d.choices[d.idx].Value
 	switch d.owner.kind {
@@ -750,6 +829,11 @@ func (f *form) request() (NewTask, error) {
 		DraftPR:   f.draftPR,
 		Repo:      strings.TrimSpace(f.repo.String()),
 		Branch:    strings.TrimSpace(f.branch.String()),
+		Skills:    splitList(f.skills.String()),
+	}
+	if err := f.unknownSkills(t.Skills, nil); err != nil {
+		f.focusOn(field{kind: "skills"})
+		return t, err
 	}
 	if t.Prompt == "" {
 		f.focusOn(field{kind: "prompt"})
@@ -862,7 +946,13 @@ func (f *form) followUp() tea.Cmd {
 	if !changed {
 		team = nil
 	}
-	r := &resumeReq{task: f.team, followUp: prompt, team: team}
+	skills := splitList(f.skills.String())
+	if err := f.unknownSkills(skills, f.team.Skills); err != nil {
+		f.focusOn(field{kind: "skills"})
+		f.err = err.Error()
+		return nil
+	}
+	r := &resumeReq{task: f.team, followUp: prompt, team: team, skills: skills}
 	return func() tea.Msg { return followUpMsg{r} }
 }
 
@@ -922,12 +1012,12 @@ func (f *form) render(m *model, w, maxH int) string {
 		}
 	}
 	budget := maxH - 2
-	fixed := 15
+	fixed := 16
 	switch {
 	case f.message:
 		fixed = 10 // no agent rows
 	case f.team != nil:
-		fixed = 12 // the task's lines instead of its settings, no add button
+		fixed = 13 // the task's lines instead of its settings, no add button
 	}
 	gaps, pl := 2, min(max(len(plines), 3), 7)
 	if fixed+gaps+pl+max(1, len(f.agents)) > budget {
@@ -988,26 +1078,61 @@ func (f *form) render(m *model, w, maxH int) string {
 			pDim(fit("ahead of teammates' messages; a team that agreed it was done must agree again.", inner)))
 		gap()
 	case f.team != nil:
-		f.renderTeamHead(add, inner)
+		f.renderTeamHead(add, &lines, inner, focused)
 		gap()
 		f.renderAgents(add, &lines, inner, c, shown, focused, label)
 	default:
-		f.renderSettings(add, gap, inner, focused)
+		f.renderSettings(add, &lines, gap, inner, focused)
 		f.renderAgents(add, &lines, inner, c, shown, focused, label)
 	}
 	return f.renderEnd(m, lines, inner, w, cur)
 }
 
 // renderTeamHead is a follow-up's lines under the prompt: where, and how.
-func (f *form) renderTeamHead(add func(...string), inner int) {
+func (f *form) renderTeamHead(add func(...string), lines *[]string, inner int, focused func(string, int) bool) {
 	t := f.team
-	add(pDim("IN         ")+pLime(ansi.Truncate(tildePath(t.Workspace), inner-11, "…")),
-		pDim(fit("Same agents, conversations and workspace; all must declare done again.", inner)),
-		pDim(fit("Change a role or effort freely; a new model starts that agent afresh.", inner)))
+	add(pDim("IN         ") + pLime(ansi.Truncate(tildePath(t.Workspace), inner-11, "…")))
+	f.skillsRow(add, lines, inner, focused("skills", 0))
+	add(pDim(fit("Same agents, conversations and workspace; all must declare done again.", inner)),
+		pDim(fit("Change a role, effort or skill freely; a new model starts that agent afresh.", inner)))
+}
+
+// skillsRow adds the task's skills field: when empty and not being typed
+// in, a hint naming the library's skills. An open skills picker hangs
+// under it.
+func (f *form) skillsRow(add func(...string), lines *[]string, inner int, focused bool) {
+	w := inner - 11
+	if focused && f.drop == nil {
+		w -= 14
+	}
+	field := textField(f.skills, w, focused)
+	if f.skills.String() == "" && !focused {
+		hint := "none · ⏎ picks from your library"
+		if f.opt.Skills != nil {
+			var names []string
+			for _, c := range f.opt.Skills() {
+				names = append(names, c.Value)
+			}
+			if len(names) > 0 {
+				hint = "none · ⏎ picks from your library: " + strings.Join(names, ", ")
+			} else {
+				hint = "none · your skill library is empty (ackn4th skills import)"
+			}
+		}
+		field = onp(bg3)(fill(" "+pFaint(ansi.Truncate(hint, w-2, "…")), w, bg3))
+	}
+	if focused && f.drop == nil {
+		field += pDim(fit("  ⏎ pick list", 14))
+	}
+	add(pDim("SKILLS     ") + field)
+	if f.drop != nil && f.drop.owner.kind == "skills" {
+		// +2: the panel's border and margin.
+		f.drop.x, f.drop.y, f.drop.w = 11+2, len(*lines), min(64, inner-11)
+	}
 }
 
 // renderSettings is the new-task form's name, workspace, repo and mode.
-func (f *form) renderSettings(add func(...string), gap func(), inner int, focused func(string, int) bool) {
+func (f *form) renderSettings(add func(...string), lines *[]string, gap func(), inner int, focused func(string, int) bool) {
 	name := textField(f.name, inner-11, focused("name", 0))
 	if f.name.String() == "" && !focused("name", 0) {
 		name = onp(bg3)(fill(" "+pFaint(f.suggestedName()), inner-11, bg3))
@@ -1031,6 +1156,7 @@ func (f *form) renderSettings(add func(...string), gap func(), inner int, focuse
 	bw := min(28, max(12, (inner-11-9-9)/3))
 	add(pDim("GITHUB     ") + pDim("repo ") + textField(f.repo, inner-11-5-9-bw-2, focused("repo", 0)) +
 		pDim("  branch ") + textField(f.branch, bw, focused("branch", 0)))
+	f.skillsRow(add, lines, inner, focused("skills", 0))
 
 	// Mode and rounds.
 	modeBg := bg2
@@ -1086,7 +1212,7 @@ func (f *form) renderAgents(add func(...string), lines *[]string, inner int, c c
 			modelCell + " " +
 			dropField(effort, c.effort, text, focused("effort", i), f.dropOpen("effort", i)) + " " + remove
 		add(row)
-		if f.drop != nil && f.drop.owner.agent == i {
+		if f.drop != nil && isAgentField(f.drop.owner.kind) && f.drop.owner.agent == i {
 			x := 3
 			switch f.drop.owner.kind {
 			case "provider":

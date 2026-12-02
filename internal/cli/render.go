@@ -361,6 +361,9 @@ func header(t *ui.Term, tk *task.Task) {
 	if tk.Parallel() {
 		kv = append(kv, [2]string{"mode", t.Cyan("parallel") + t.Gray(" · every agent works each round at once")})
 	}
+	if len(tk.Skills) > 0 {
+		kv = append(kv, [2]string{"skills", t.Lime(strings.Join(tk.Skills, "  ")) + t.Gray(" · every agent follows these")})
+	}
 	kv = append(kv, [2]string{"workspace", t.Lime(tk.Workspace)}, [2]string{"rounds", rounds})
 	lines := t.KV(kv...)
 	lines = append(lines, "")
