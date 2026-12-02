@@ -112,7 +112,7 @@ func (rn *run) collect() {
 	if len(done) == 0 {
 		return
 	}
-	if err := rn.r.Store.Save(rn.t); err != nil {
+	if err := rn.r.comm().Save(rn.t); err != nil {
 		return // the files stay, and are collected again next time
 	}
 	for _, path := range done {

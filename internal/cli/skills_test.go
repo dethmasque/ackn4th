@@ -53,7 +53,7 @@ func TestTaskSkillsFlag(t *testing.T) {
 // a running task is refused.
 func TestSetTaskSkill(t *testing.T) {
 	a := skillsApp(t)
-	tk := &task.Task{Prompt: "p", Workspace: t.TempDir(), Status: task.Completed, Agents: []task.AgentSpec{{Role: "backend_dev", Provider: "claude"}}}
+	tk := &task.Task{ID: task.NewID(), Prompt: "p", Workspace: t.TempDir(), Status: task.Completed, Agents: []task.AgentSpec{{Role: "backend_dev", Provider: "claude"}}}
 	if err := a.store.Create(tk); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestSetTaskSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if !a.store.Locked(tk.ID) {
+	if locked, err := a.store.Locked(tk.ID); err != nil || !locked {
 		t.Skip("no run lock on this platform")
 	}
 	running := load()

@@ -496,7 +496,7 @@ your library.`
 				}
 			}
 			if taskRef != "" {
-				tk, err := a.store.Find(taskRef)
+				tk, err := a.backend().Find(taskRef)
 				if err != nil {
 					return err
 				}
@@ -522,7 +522,7 @@ your library.`
 // is refused: its runner saves the task as it goes, and its agents keep
 // the skills they started with.
 func (a *app) setTaskSkill(tk *task.Task, name string, attach bool) error {
-	a.store.Reconcile(tk)
+	a.backend().Reconcile(tk)
 	if tk.Status == task.Running {
 		return fmt.Errorf("task %s is running, and its agents keep the skills they started with: stop it first (`ackn4th stop-task %s`), or wait for it to finish", tk.Label(), tk.ID)
 	}
@@ -541,7 +541,7 @@ func (a *app) setTaskSkill(tk *task.Task, name string, attach bool) error {
 		verb, to = "detached ", " from task "
 		tk.Skills = slices.DeleteFunc(tk.Skills, func(s string) bool { return s == name })
 	}
-	if err := a.store.Save(tk); err != nil {
+	if err := a.backend().Save(tk); err != nil {
 		return err
 	}
 	when := " · its agents follow it from the task's next resume or follow-up"
