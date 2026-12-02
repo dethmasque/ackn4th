@@ -97,7 +97,11 @@ type Task struct {
 	Prompt    string      `json:"prompt"`
 	Workspace string      `json:"workspace"`
 	Agents    []AgentSpec `json:"agents"`
-	Status    Status      `json:"status"`
+	// Skills names skills from the person's library that every agent in
+	// the task follows, on top of its role's own. Like a role's, they're
+	// read from the library each time the task starts or resumes.
+	Skills []string `json:"skills,omitempty"`
+	Status Status   `json:"status"`
 	// Reason explains the current status (stop reason, error, summary).
 	Reason string `json:"reason,omitempty"`
 	// MaxCost caps the task's spending, in dollars over its whole life;

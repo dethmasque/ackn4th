@@ -254,7 +254,7 @@ Each topic lives next to the code it describes:
 | GitHub: issues, repositories, branches, draft pull requests | [internal/github/README.md](internal/github/README.md) | `internal/github/` |
 | Security model: sign-ins, the workspace jail, OS sandboxes | [internal/sandbox/README.md](internal/sandbox/README.md) | `internal/sandbox/`, `internal/workspace/`, `internal/auth/` |
 | Roles: built-in, and adding, editing and importing your own | [roles/README.md](roles/README.md) | `roles/`, `internal/role/` |
-| Skills: a library of instructions to attach to roles | [internal/skill/README.md](internal/skill/README.md) | `internal/skill/`, `internal/fetch/` |
+| Skills: a library of instructions to attach to roles and tasks | [internal/skill/README.md](internal/skill/README.md) | `internal/skill/`, `internal/fetch/` |
 | Configuration and where files live | [internal/config/README.md](internal/config/README.md) | `internal/config/` |
 | Spending caps and cost estimates | [internal/task/README.md](internal/task/README.md#spending-caps) | `internal/spend/` |
 | Running in a container | [container/README.md](container/README.md) | `container/` |

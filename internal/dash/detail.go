@@ -2,8 +2,6 @@ package dash
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -11,6 +9,8 @@ import (
 
 	"github.com/dethmasque/ackn4th/internal/event"
 	"github.com/dethmasque/ackn4th/internal/task"
+	"github.com/dethmasque/ackn4th/internal/ui"
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 // The activity tab has a cursor: ↑↓ select an event and enter opens it,
@@ -283,7 +283,7 @@ func (m *model) detailBox(w, h int) string {
 	inner := bw - 6
 	if m.open.task {
 		t := l.Task
-		head := []string{"", " " + pDim(t.ID+" · "+string(t.Status)+" · started "+t.CreatedAt.Local().Format("Jan 2 15:04")+" · in ") + pLime(tildePath(t.Workspace)), ""}
+		head := []string{"", " " + pDim(t.ID+" · "+string(t.Status)+" · started "+t.CreatedAt.Local().Format("Jan 2 15:04")+" · in ") + pLime(workspace.Tilde(t.Workspace)), ""}
 		foot := []string{"", pDim(" ↑↓ scroll  ·  esc closes")}
 		return m.scrollBox(strings.ToUpper(t.Title()), head, m.taskBody(l, inner), foot, bw, h)
 	}
@@ -386,10 +386,10 @@ func (m *model) detailBody(l *Live, at, inner int) (string, []string) {
 		section("WHY IT FAILED", red)
 		words(e.Text)
 		gap()
-		dim("The background runner's own output: " + tildePath(m.opt.Store.LogPath(l.Task.ID)))
+		dim("The background runner's own output: " + workspace.Tilde(m.opt.Store.LogPath(l.Task.ID)))
 		return "TASK FAILED", out
 	case event.TurnEnded:
-		text(fmt.Sprintf("%s in (%s cached) · %s out · context %s", tokens(e.InTok), tokens(e.CacheTok), tokens(e.OutTok), tokens(e.CtxTok)))
+		text(fmt.Sprintf("%s in (%s cached) · %s out · context %s", ui.Tokens(e.InTok), ui.Tokens(e.CacheTok), ui.Tokens(e.OutTok), ui.Tokens(e.CtxTok)))
 		return "TURN ENDED", out
 	}
 	words(cmpOr(e.Text, string(e.Kind)))
@@ -409,7 +409,7 @@ func (m *model) taskBody(l *Live, inner int) []string {
 		section(fmt.Sprintf("FOLLOW-UP %d · round %d", i+1, f.Round), cyan)
 		out = append(out, prose(f.Prompt, inner, pText)...)
 	}
-	out = append(out, "", " "+bold(pLime("WORKSPACE"))+"  "+pText(tildePath(t.Workspace)))
+	out = append(out, "", " "+bold(pLime("WORKSPACE"))+"  "+pText(workspace.Tilde(t.Workspace)))
 	if t.Reason != "" {
 		label, c := "WHY IT STOPPED", amber
 		switch t.Status {
@@ -487,16 +487,6 @@ func (m *model) detailSpoken(l *Live, at, n int) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
-}
-
-// tildePath shortens a path in the home directory to ~/….
-func tildePath(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if rel, err := filepath.Rel(home, p); err == nil && !strings.HasPrefix(rel, "..") {
-			return filepath.Join("~", rel)
-		}
-	}
-	return p
 }
 
 // resultText writes a tool's result in full, wrapped: its summary, then

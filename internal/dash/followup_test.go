@@ -12,14 +12,15 @@ import (
 type followUpCall struct {
 	id, prompt string
 	team       []NewAgent
+	skills     []string
 }
 
 func followUpModel(t *testing.T) (*model, *[]followUpCall) {
 	var launched []NewTask
 	var got []followUpCall
 	opt := formOptions(fixture(t), &launched)
-	opt.FollowUp = func(tk *task.Task, prompt string, team []NewAgent) error {
-		got = append(got, followUpCall{tk.ID, prompt, team})
+	opt.FollowUp = func(tk *task.Task, prompt string, team []NewAgent, skills []string) error {
+		got = append(got, followUpCall{tk.ID, prompt, team, skills})
 		return nil
 	}
 	return newModel(opt), &got
@@ -108,6 +109,108 @@ func TestFollowUpChangesTheTeam(t *testing.T) {
 	}
 }
 
+// A follow-up shows the task's skills, and can change them.
+func TestFollowUpChangesSkills(t *testing.T) {
+	m, got := followUpModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.tasks[0].Status = task.Completed
+	m.tasks[0].Skills = []string{"go-style"}
+	m.Update(keyMsg("a"))
+	f := m.form
+	if f.skills.String() != "go-style" {
+		t.Fatalf("the form should start with the task's skills: %q", f.skills.String())
+	}
+	checkScreen(t, m, [2]int{120, 40}, "SKILLS")
+	f.focusOn(field{kind: "skills"})
+	m.Update(tea.PasteMsg{Content: ", owasp-audit"})
+	f.prompt = newInput("Audit it")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	m.Update(cmd())
+	if len(*got) != 1 || strings.Join((*got)[0].skills, " ") != "go-style owasp-audit" || (*got)[0].team != nil {
+		t.Fatalf("got %+v", *got)
+	}
+}
+
+// The follow-up's skills picker attaches and detaches the task's skills:
+// space ticks, enter keeps what's ticked, esc changes nothing. A skill the
+// library lacks is listed, so it can come off.
+func TestFollowUpPicksSkills(t *testing.T) {
+	m, got := followUpModel(t)
+	m.opt.Skills = func() []Choice {
+		return []Choice{{Value: "go-style", Note: "How we write Go"}, {Value: "owasp-audit", Note: "OWASP Top 10"}}
+	}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.tasks[0].Status = task.Completed
+	m.tasks[0].Skills = []string{"gone", "go-style"}
+	m.Update(keyMsg("a"))
+	f := m.form
+	f.focusOn(field{kind: "skills"})
+	press(m, "enter")
+	if f.drop == nil || len(f.drop.choices) != 3 {
+		t.Fatalf("enter should open the picker with the library and the missing skill: %+v", f.drop)
+	}
+	checkScreen(t, m, [2]int{120, 40}, "OWASP Top 10")
+	checkScreen(t, m, [2]int{120, 40}, "not in your library")
+	press(m, "esc")
+	if f.drop != nil || f.skills.String() != "gone, go-style" {
+		t.Fatalf("esc should change nothing: %q", f.skills.String())
+	}
+	press(m, "enter", "space", "down", "space", "down", "space", "enter") // detach go-style, attach owasp-audit, detach gone
+	if f.drop != nil || f.skills.String() != "owasp-audit" {
+		t.Fatalf("skills = %q", f.skills.String())
+	}
+	press(m, "enter", "space", "enter") // attach go-style again: after the ones kept
+	if f.skills.String() != "owasp-audit, go-style" {
+		t.Fatalf("skills = %q", f.skills.String())
+	}
+	f.prompt = newInput("Audit it")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	m.Update(cmd())
+	if len(*got) != 1 || strings.Join((*got)[0].skills, " ") != "owasp-audit go-style" {
+		t.Fatalf("got %+v", *got)
+	}
+
+	// With nothing to pick, it says so instead of opening.
+	m.opt.Skills = func() []Choice { return nil }
+	m.tasks[0].Status, m.tasks[0].Skills = task.Completed, nil
+	m.Update(keyMsg("a"))
+	if m.form == nil {
+		t.Fatalf("the follow-up form didn't open: %q", m.flash)
+	}
+	m.form.focusOn(field{kind: "skills"})
+	press(m, "enter")
+	if m.form.drop != nil || !strings.Contains(m.form.err, "library is empty") {
+		t.Errorf("an empty library: drop %v, err %q", m.form.drop != nil, m.form.err)
+	}
+}
+
+// A skill the library lacks is caught while the form is open, unless
+// the task already had it: a skill removed since mustn't block follow-ups.
+func TestFollowUpUnknownSkill(t *testing.T) {
+	m, got := followUpModel(t)
+	m.opt.Skills = func() []Choice { return []Choice{{Value: "go-style"}} }
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.tasks[0].Status = task.Completed
+	m.tasks[0].Skills = []string{"gone"}
+	m.Update(keyMsg("a"))
+	f := m.form
+	f.prompt = newInput("More")
+	f.skills = newInput("gone, test")
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.form == nil || len(*got) != 0 || !strings.Contains(f.err, `no skill "test"`) || f.current().kind != "skills" {
+		t.Fatalf("form open %v, err %q, focus %v, got %+v", m.form != nil, f.err, f.current(), *got)
+	}
+	f.skills = newInput("gone, go-style")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if cmd == nil {
+		t.Fatalf("the task's own skill shouldn't block it: %q", f.err)
+	}
+	m.Update(cmd())
+	if len(*got) != 1 || strings.Join((*got)[0].skills, " ") != "gone go-style" {
+		t.Fatalf("got %+v", *got)
+	}
+}
+
 type messageCall struct{ id, to, text string }
 
 // `a` on a running task messages its team, without stopping it.
@@ -115,7 +218,7 @@ func TestMessageDialog(t *testing.T) {
 	var launched []NewTask
 	var sent []messageCall
 	opt := formOptions(fixture(t), &launched)
-	opt.FollowUp = func(*task.Task, string, []NewAgent) error { return nil }
+	opt.FollowUp = func(*task.Task, string, []NewAgent, []string) error { return nil }
 	opt.Message = func(tk *task.Task, to, text string) error {
 		sent = append(sent, messageCall{tk.ID, to, text})
 		return nil

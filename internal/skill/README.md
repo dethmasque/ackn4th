@@ -9,7 +9,7 @@ and what it may change. A skill is something it knows how to do.
 
 Skills live in a **library**, `<config>/skills/`, one Markdown file each
 (see [where files live](../config/README.md#where-files-live)). A skill in
-the library does nothing until you attach it to a role.
+the library does nothing until you attach it to a role or a task.
 
 ## Attached to a role: for good
 
@@ -38,6 +38,39 @@ ackn4th skills detach release-notes release_manager
   `ackn4th roles` points it out too. Removing a skill with `ackn4th skills
   remove` detaches it from your roles first.
 
+## Attached to a task: for that task
+
+```sh
+ackn4th start-task --roles backend_dev,code_reviewer --skills owasp-audit "Audit the API"
+ackn4th run-agent --role backend_dev --skills go-style,owasp-audit "Fix the flaky test"
+```
+
+Every agent in the task follows the skill, whatever its role, and no other
+task does. For a task that already exists:
+
+```sh
+ackn4th skills attach owasp-audit --task "Audit the API"
+ackn4th skills detach owasp-audit --task "Audit the API"
+```
+
+In the dashboard, the new-task form and the follow-up form (**`a`** on a
+task that isn't running) have a Skills field. `⏎` on it lists your
+library with the task's skills ticked: `space` attaches or detaches one,
+and `⏎` keeps what's ticked.
+
+- **It's written into the task**, under `skills` in its `task.json`, and
+  `show-task` lists it.
+- **It's linked, like a role's.** The skill's text is read from the
+  library each time the task starts or resumes, so a change reaches it
+  from its next resume or follow-up. A skill both the role and the task
+  name is given once.
+- **A running task keeps the skills it started with.** Attaching to or
+  detaching from one is refused: stop it first, or wait for it to finish.
+  A follow-up that changes the task's skills tells every agent so.
+- **A missing skill doesn't stop a task.** If a task names a skill that
+  isn't in your library, it's left out and the task's log says so.
+  `ackn4th skills remove` doesn't detach a skill from tasks.
+
 ## The library
 
 ```sh
@@ -65,9 +98,12 @@ ackn4th skills remove go-style          # also detaches it from your roles
 | `skills edit <name>` | needs a terminal |
 | `skills remove <name>` | `--yes` (needed without a terminal) |
 | `skills attach <skill> <role>…` / `skills detach <skill> <role>…` | |
+| `skills attach <skill> --task <task>` / `skills detach <skill> --task <task>` | |
 
 `roles add --skills a,b` attaches skills to a new role, and the dashboard's
 role editor (**`R`**, then **`a`** or **`e`**) has a Skills field.
+`start-task --skills a,b` and `run-agent --skills a,b` attach skills to a
+new task.
 
 ### Imports are copies
 
@@ -127,8 +163,8 @@ and the Agent Skills guidance of under 500 lines is a good target.
 ## What agents see
 
 An agent's system prompt has its role's instructions, then a **Your
-skills** section with each skill's name, description and instructions,
-then what its role may change. The skill's text is part of the agent's own
+skills** section with each skill's name, description and instructions
+(its role's skills, then the task's), then what its role may change. The skill's text is part of the agent's own
 prompt, so teammates with other roles don't see it.
 
 ## Code
@@ -136,7 +172,7 @@ prompt, so teammates with other roles don't see it.
 ```
 internal/skill/skill.go     parsing, naming, the library (import, save, remove)
 internal/fetch/fetch.go     reading an import from a path or URL (shared with roles)
-internal/cli/skills.go      the skills commands, attach and detach
-internal/task/run.go        Runner.skillsFor: a role's skills, read at each start
+internal/cli/skills.go      the skills commands, attach and detach (roles and tasks), --skills
+internal/task/run.go        Runner.readSkills: a role's and the task's skills, read at each start
 internal/agent/agent.go     SystemPrompt: the Your skills section
 ```

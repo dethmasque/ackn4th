@@ -34,9 +34,9 @@ type Options struct {
 	Delete func(*task.Task) error
 	// FollowUp gives a task that isn't running a new prompt and starts it
 	// again in the background; nil disables it. team, unless nil, is each
-	// agent's role, model and effort from now on (providers unchanged). It
-	// may return *LoginRequired.
-	FollowUp func(t *task.Task, prompt string, team []NewAgent) error
+	// agent's role, model and effort from now on (providers unchanged), and
+	// skills the task's skills from now on. It may return *LoginRequired.
+	FollowUp func(t *task.Task, prompt string, team []NewAgent, skills []string) error
 	// Message sends a running task's team a message from the person: to
 	// is a role or "all". The task keeps running.
 	Message func(t *task.Task, to, text string) error
@@ -44,6 +44,9 @@ type Options struct {
 	// Launch starts a task from the new-task form in the background and
 	// returns its ID; nil hides the form. It may return *LoginRequired.
 	Launch func(NewTask) (string, error)
+	// Skills lists the skill library (names, and descriptions as notes)
+	// for the forms' skills picker; nil offers none.
+	Skills func() []Choice
 	// Login is the sign-in command the form hands the terminal to.
 	Login func(providers []string) *exec.Cmd
 	// Trusted reports whether agents may work in a directory.
@@ -680,6 +683,7 @@ type resumeReq struct {
 	provider string
 	followUp string     // a follow-up's prompt, to start with that instead
 	team     []NewAgent // with a follow-up: every agent's new settings; nil keeps them
+	skills   []string   // with a follow-up: the task's skills from now on
 }
 
 // resume starts r's task again. When a provider needs a sign-in first,
@@ -687,7 +691,7 @@ type resumeReq struct {
 func (m *model) resume(r *resumeReq) tea.Cmd {
 	var err error
 	if r.followUp != "" {
-		err = m.opt.FollowUp(r.task, r.followUp, r.team)
+		err = m.opt.FollowUp(r.task, r.followUp, r.team, r.skills)
 	} else {
 		err = m.opt.Resume(r.task, r.provider)
 	}

@@ -52,3 +52,13 @@ func TestBoxLongTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderColor(t *testing.T) {
+	term := &Term{Color: true}
+	if got, want := term.ProviderColor("deepseek", "x"), "\x1b[38;2;77;107;254mx"+reset; got != want {
+		t.Errorf("ProviderColor = %q, want %q", got, want)
+	}
+	if got := (&Term{}).ProviderColor("claude", "x"); got != "x" {
+		t.Errorf("without color = %q", got)
+	}
+}

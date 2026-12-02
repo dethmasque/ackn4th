@@ -50,9 +50,9 @@ func press(m *model, keys ...string) {
 
 func TestFormRendersEveryState(t *testing.T) {
 	var launched []NewTask
-	// prompt, name, workspace, repo, branch, mode, rounds, cost cap,
-	// draft PR: then the first agent's role.
-	toRole := []string{"n", "tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab"}
+	// prompt, name, workspace, repo, branch, skills, mode, rounds, cost
+	// cap, draft PR: then the first agent's role.
+	toRole := []string{"n", "tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab"}
 	for _, size := range [][2]int{{80, 22}, {120, 40}, {200, 60}} {
 		for _, keys := range [][]string{
 			{"n"},
@@ -102,7 +102,9 @@ func TestFormBuildsTheTask(t *testing.T) {
 		t.Errorf("an empty prompt should fail: %v", err)
 	}
 	m.Update(tea.PasteMsg{Content: "Add DELETE /todos/{id}\nwith tests"})
-	press(m, "tab", "tab", "tab", "tab", "tab", "space") // name → workspace → repo → branch → mode: parallel
+	press(m, "tab", "tab", "tab", "tab", "tab") // name → workspace → repo → branch → skills
+	m.Update(tea.PasteMsg{Content: "owasp-audit, go-style"})
+	press(m, "tab", "space") // mode: parallel
 	f.focusOn(field{"role", 1})
 	press(m, "enter", "down", "down", "space", "enter") // code_reviewer + tech_writer
 	press(m, "right", "enter", "down", "enter")         // provider: gemini
@@ -117,6 +119,9 @@ func TestFormBuildsTheTask(t *testing.T) {
 	req, err := f.request()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Join(req.Skills, " ") != "owasp-audit go-style" {
+		t.Errorf("skills = %q", req.Skills)
 	}
 	if req.Prompt != "Add DELETE /todos/{id}\nwith tests" || !req.Parallel || req.Workspace != "~/code/todo-api" || len(req.Agents) != 2 {
 		t.Fatalf("request = %+v", req)
@@ -431,7 +436,7 @@ func TestFormHelp(t *testing.T) {
 	if m.form == nil || m.form.help || m.form.repo.String() != "?" {
 		t.Fatal("a key didn't just close the help")
 	}
-	press(m, "tab", "tab", "?") // ? off a text field (mode) opens it too
+	press(m, "tab", "tab", "tab", "?") // ? off a text field (mode) opens it too
 	if !m.form.help {
 		t.Fatalf("? on %q didn't open the help", m.form.current().kind)
 	}

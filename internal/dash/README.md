@@ -111,7 +111,7 @@ address after them), in handoffs, details and the activity log.
 | `f` | follow new activity on / off |
 | `s` | stop the task (it saves state; resume any time) |
 | `r` | resume a stopped task in the background |
-| `a` | on a running task: message its team without stopping it (start with `@role <role_name>` to message all agents with that role). Otherwise a follow-up: give a task that isn't running more work, and optionally other roles, models or efforts for its agents (the same agents continue; all must declare done again) |
+| `a` | on a running task: message its team without stopping work (start with `@role <role_name>` to message all agents with that role); else, follow-up: give a task that isn't running more work, and optionally other roles, models or efforts for its agents, as well as other skills for the task itself (the same agents continue; all must declare done again) |
 | `x` | delete a task's records (its workspace files stay) |
 | `n` | new task |
 | `p` | providers: see which are ready, sign in or out |
@@ -145,6 +145,10 @@ opens the new-task form, no flags needed:
   you type. The agents' changes are made there, not in the directory
   ackn4th was started in. A branch is checked out, fetched, or created. See
   [GitHub](../github/README.md).
+- **Skills**, optional: skills from your library that every agent follows
+  on top of its role's. `⏎` on the field opens a list of your library with
+  the task's skills ticked: `space` attaches or detaches one, `⏎` keeps
+  what's ticked, `esc` changes nothing. Or type names, comma-separated. See [skills](../skill/README.md#attached-to-a-task-for-that-task).
 - **Mode** (turns or parallel), **rounds**, **CAP $** (the most the task
   may spend, estimated; it starts at `spend.per_task`, and empty uses
   that; see [spending caps](../task/README.md#spending-caps)), and **draft

@@ -16,6 +16,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/fetch"
 	"github.com/dethmasque/ackn4th/internal/role"
 	"github.com/dethmasque/ackn4th/internal/skill"
+	"github.com/dethmasque/ackn4th/internal/task"
 	"github.com/dethmasque/ackn4th/internal/ui"
 )
 
@@ -45,7 +46,10 @@ live in a library in <config>/skills/, one Markdown file each, and do
 nothing until you attach them:
 
   to a role    every agent playing it follows the skill, in every task,
-               until you detach it (ackn4th skills attach)
+               until you detach it (ackn4th skills attach <skill> <role>)
+  to a task    every agent in that task follows it, whatever its role
+               (start-task --skills, or ackn4th skills attach <skill>
+               --task <task> for one that exists)
 
 Skill files have the Agent Skills SKILL.md shape, so existing skills import
 as they are. An imported skill is your copy: ackn4th never fetches it again,
@@ -60,6 +64,7 @@ func skillsCmd(a *app) *cobra.Command {
 		Example: `  ackn4th skills
   ackn4th skills import https://github.com/acme/skills/blob/main/release-notes/SKILL.md
   ackn4th skills attach release-notes release_manager
+  ackn4th skills attach owasp-audit --task "Rate limiting"
   ackn4th skills release-notes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -152,7 +157,7 @@ func (a *app) skillArg(args []string, lib skill.Library, verb string) (string, e
 		opts = append(opts, option{sk.Name, sk.Description})
 	}
 	if len(opts) == 0 {
-		return "", errors.New("your skill library is empty: import one with `ackn4th skills import <file|url>`")
+		return "", skill.ErrEmpty
 	}
 	picked, err := a.choose(fmt.Errorf("name a skill, e.g. `ackn4th skills %s release-notes`", verb), "SKILLS", opts, false)
 	if err != nil {
@@ -444,24 +449,41 @@ func skillRemoveCmd(a *app) *cobra.Command {
 }
 
 func skillAttachCmd(a *app, attach bool) *cobra.Command {
-	use, short, long := "attach <skill> <role>...", "Give a role a skill, for good",
+	var taskRef string
+	use, short, long := "attach <skill> <role>... | attach <skill> --task <task>", "Give a role or a task a skill",
 		`Give roles a skill from your library: every agent playing one follows the
 skill, in every task, until you detach it. It takes effect from the next
 time a task starts or resumes.
 
 Attaching to a built-in role saves your copy of it, which overrides the
-built-in; `+"`ackn4th roles remove <role>`"+` brings the original back.`
+built-in; `+"`ackn4th roles remove <role>`"+` brings the original back.
+
+With --task, give one task the skill instead: every agent in it follows
+the skill, whatever its role, from the task's next resume or follow-up.
+A running task keeps the skills it started with, so stop it first. To give
+a new task skills, use start-task --skills.`
 	if !attach {
-		use, short, long = "detach <skill> <role>...", "Take a skill off a role",
-			`Take a skill off roles. The skill stays in your library.`
+		use, short, long = "detach <skill> <role>... | detach <skill> --task <task>", "Take a skill off a role or a task",
+			`Take a skill off roles, or with --task off one task. The skill stays in
+your library.`
 	}
-	return &cobra.Command{
+	verb := strings.Fields(use)[0]
+	cmd := &cobra.Command{
 		Use:   use,
 		Short: short,
 		Long:  long,
-		Example: "  ackn4th skills " + strings.Fields(use)[0] + " release-notes release_manager\n" +
-			"  ackn4th skills " + strings.Fields(use)[0] + " go-style backend_dev fullstack_dev",
-		Args: cobra.MinimumNArgs(2),
+		Example: "  ackn4th skills " + verb + " release-notes release_manager\n" +
+			"  ackn4th skills " + verb + " go-style backend_dev fullstack_dev\n" +
+			"  ackn4th skills " + verb + " owasp-audit --task \"Rate limiting\"",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if taskRef != "" {
+				return cobra.ExactArgs(1)(cmd, args)
+			}
+			if len(args) < 2 {
+				return usageError{fmt.Errorf("name a skill and the roles to %s it, e.g. `ackn4th skills %s release-notes release_manager`, or a task with --task", verb, verb)}
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			lib, err := skillLibrary()
 			if err != nil {
@@ -472,6 +494,13 @@ built-in; `+"`ackn4th roles remove <role>`"+` brings the original back.`
 				if _, err := lib.Get(name); err != nil {
 					return err
 				}
+			}
+			if taskRef != "" {
+				tk, err := a.store.Find(taskRef)
+				if err != nil {
+					return err
+				}
+				return a.setTaskSkill(tk, name, attach)
 			}
 			reg, err := a.roles()
 			if err != nil {
@@ -485,6 +514,68 @@ built-in; `+"`ackn4th roles remove <role>`"+` brings the original back.`
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&taskRef, "task", "", "the `task` (its name or ID) to "+verb+" the skill instead of roles")
+	return cmd
+}
+
+// setTaskSkill attaches skill name to tk, or detaches it. A running task
+// is refused: its runner saves the task as it goes, and its agents keep
+// the skills they started with.
+func (a *app) setTaskSkill(tk *task.Task, name string, attach bool) error {
+	a.store.Reconcile(tk)
+	if tk.Status == task.Running {
+		return fmt.Errorf("task %s is running, and its agents keep the skills they started with: stop it first (`ackn4th stop-task %s`), or wait for it to finish", tk.Label(), tk.ID)
+	}
+	if slices.Contains(tk.Skills, name) == attach {
+		state := "already has"
+		if !attach {
+			state = "doesn't have"
+		}
+		a.term.Println(a.term.Gray("  task " + tk.Label() + " " + state + " the skill " + name))
+		return nil
+	}
+	verb, to := "attached ", " to task "
+	if attach {
+		tk.Skills = append(tk.Skills, name)
+	} else {
+		verb, to = "detached ", " from task "
+		tk.Skills = slices.DeleteFunc(tk.Skills, func(s string) bool { return s == name })
+	}
+	if err := a.store.Save(tk); err != nil {
+		return err
+	}
+	when := " · its agents follow it from the task's next resume or follow-up"
+	if !attach {
+		when = " · from the task's next resume or follow-up"
+	}
+	if tk.Status == task.Pending {
+		when = ""
+	}
+	a.term.Println(a.term.Green("✓ "), verb, a.term.Lime(name), to, a.term.Lime(tk.Label()), a.term.Gray(when))
+	return nil
+}
+
+// taskSkills reads --skills: skill names, comma- or space-separated, each
+// once and each in the library, except those in had: skills a task already
+// names, which a run leaves out with a notice if the library lost them.
+func taskSkills(values []string, had ...string) ([]string, error) {
+	names := skill.SplitNames(values...)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	lib, err := skillLibrary()
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
+		if slices.Contains(had, n) {
+			continue
+		}
+		if _, err := lib.Get(n); err != nil {
+			return nil, fmt.Errorf("skills: %w", err)
+		}
+	}
+	return names, nil
 }
 
 // setRoleSkill attaches skill name to the role called roleName, or detaches
