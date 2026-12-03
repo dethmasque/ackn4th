@@ -9,8 +9,8 @@ func TestPrintable(t *testing.T) {
 		"\x1b]52;c;ZXZpbA==\a": `\x1b]52;c;ZXZpbA==\x07`,
 		"two\nlines":           `two\nlines`,
 		"tab\there":            "tab    here",
-		"admin\u202Etxt.exe":        "admin<U+202E>txt.exe",
-		"zero\u200Bwidth":           "zero<U+200B>width",
+		"admin\u202Etxt.exe":   "admin<U+202E>txt.exe",
+		"zero\u200Bwidth":      "zero<U+200B>width",
 		"café ✓":               "café ✓",
 		"\u009b31m":            `\u009b31m`,
 	} {
