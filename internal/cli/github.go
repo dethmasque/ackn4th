@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,7 +12,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dethmasque/ackn4th/internal/config"
+	"github.com/dethmasque/ackn4th/internal/dash"
+	"github.com/dethmasque/ackn4th/internal/fetch"
 	"github.com/dethmasque/ackn4th/internal/github"
+	"github.com/dethmasque/ackn4th/internal/onboard"
 	"github.com/dethmasque/ackn4th/internal/task"
 	"github.com/dethmasque/ackn4th/internal/workspace"
 )
@@ -39,7 +44,10 @@ func (a *app) repoDir(repo string) (dir string, exists bool, err error) {
 
 // repoWorkspace clones owner/name into the default workspace root, or
 // reuses an existing clone there, and returns it.
-func (a *app) repoWorkspace(ctx context.Context, repo string, allowed []string, quiet bool) (string, error) {
+// A clone of someone else's repository is reviewed before its first task,
+// and again when its guidance changes (see reviewRepo). reviewed says the
+// person already answered yes (--yes, or the form's box).
+func (a *app) repoWorkspace(ctx context.Context, repo string, allowed []string, quiet, reviewed bool) (string, error) {
 	owner, name, err := github.ParseRepo(repo)
 	if err != nil {
 		return "", err
@@ -66,7 +74,98 @@ func (a *app) repoWorkspace(ctx context.Context, repo string, allowed []string, 
 			return "", err
 		}
 	}
-	return workspace.Resolve(dir, allowed, true)
+	resolved, err := workspace.Resolve(dir, allowed, true)
+	if err != nil {
+		return "", err
+	}
+	return resolved, a.reviewRepo(ctx, repo, owner, resolved, quiet, reviewed)
+}
+
+// reviewedRepos is where reviewRepo remembers what the person read:
+// ackn4th's data directory, which agents can't reach.
+func reviewedRepos() (string, error) {
+	dir, err := config.DataDir()
+	return filepath.Join(dir, "reviewed-repos.json"), err
+}
+
+// repoReview is the guidance a clone's brief will quote, as last read.
+type repoReview struct {
+	Digest string            `json:"digest"`
+	Files  map[string]string `json:"files"` // path → text, as quoted
+}
+
+// reviewRepo shows the guidance (AGENTS.md, CLAUDE.md, …) that every
+// agent's brief quotes, to follow, from a clone of someone else's
+// repository, and asks before going on: the first time, and whenever it
+// changed since. Text in a repository is as much an instruction to agents
+// as a skill is. The form (quiet) gets a ReviewRequired instead of a
+// question.
+func (a *app) reviewRepo(ctx context.Context, repo, owner, dir string, quiet, reviewed bool) error {
+	ws, err := workspace.Open(dir, nil, 1<<20)
+	if err != nil {
+		return err
+	}
+	guidance := onboard.Guidance(ws)
+	ws.Close()
+	if len(guidance) == 0 {
+		return nil
+	}
+	if login, err := github.Status(ctx); err == nil && strings.EqualFold(login, owner) {
+		return nil // yours
+	}
+	store, err := reviewedRepos()
+	if err != nil {
+		return err
+	}
+	seen := map[string]repoReview{}
+	if data, err := os.ReadFile(store); err == nil {
+		json.Unmarshal(data, &seen)
+	}
+	now := repoReview{Digest: fetch.Digest(guidance), Files: map[string]string{}}
+	var changed []string
+	for _, g := range guidance {
+		now.Files[g.Path] = string(g.Data)
+		if old, ok := seen[dir].Files[g.Path]; !ok || old != string(g.Data) {
+			changed = append(changed, g.Path)
+		}
+	}
+	if seen[dir].Digest == now.Digest {
+		return nil
+	}
+	why := fmt.Errorf("every agent's brief quotes %s from %s and tells it to follow them: read them in %s", strings.Join(changed, ", "), repo, workspace.Tilde(dir))
+	if quiet && !reviewed {
+		return &dash.ReviewRequired{Repo: repo, Files: changed, Err: why}
+	}
+	if !quiet {
+		var lines []string
+		for _, g := range guidance {
+			old, had := seen[dir].Files[g.Path]
+			switch {
+			case !had:
+				lines = append(lines, "", a.term.Bold(g.Path)+a.term.Gray(" new"))
+			case old == string(g.Data):
+				lines = append(lines, "", a.term.Bold(g.Path)+a.term.Gray(" unchanged since you read it"))
+				continue
+			default:
+				lines = append(lines, "", a.term.Bold(g.Path)+a.term.Gray(" changed since you read it"+diffStat([]byte(old), g.Data)))
+			}
+			lines = append(lines, a.diffLines([]byte(old), g.Data)...)
+		}
+		lines = append([]string{a.term.Gray("every agent's brief quotes these, to follow: read them in full in " + workspace.Tilde(dir))}, lines...)
+		if err := a.review("GUIDANCE FROM "+strings.ToUpper(repo), lines, true, "start the task with it?",
+			fmt.Errorf("%w: then pass --yes", why), reviewed); err != nil {
+			return err
+		}
+	}
+	seen[dir] = now
+	data, err := json.MarshalIndent(seen, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(store, data, 0o600)
 }
 
 // useBranch puts the workspace on branch, when one is given, and says

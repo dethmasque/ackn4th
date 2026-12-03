@@ -117,7 +117,9 @@ there at all:
   directories (`HOME` and `TMPDIR`) and the tool caches (`GOCACHE`, npm, pip). 
   Nothing system-wide or user-wide can change: no dotfiles, no `/tmp`, no 
   global installs. `.git` and `.ackn4th` stay read-only, and a read-only 
-  role's commands can't write the workspace;
+  role's commands can't write the workspace. The copy of the agent's
+  [skills' files](../skill/README.md#what-agents-get) in scratch is
+  read-only too;
 - secrets can't be read: `~/.ssh`, `~/.aws`, `~/.kube`, `~/.docker`, gcloud
   and gh configs, `.netrc`/`.npmrc`, keychains, browser profiles,
   `~/.claude`, ackn4th's own config and data, and credential files in the

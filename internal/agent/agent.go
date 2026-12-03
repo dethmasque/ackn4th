@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +29,9 @@ type Member struct {
 	// Skills are the instructions from the person's library this agent
 	// follows on top of its role.
 	Skills []*skill.Skill
+	// SkillDir is where the agent's copy of its skills' files is, one
+	// folder per skill; "" when they brought none.
+	SkillDir string
 }
 
 // Agent is one participant in a task.
@@ -213,6 +217,9 @@ Keep the notes useful to the next agent who has never seen this project. When yo
 				fmt.Fprintf(&o, "%s\n\n", sk.Description)
 			}
 			o.WriteString(strings.TrimSpace(sk.Prompt) + "\n")
+			if m := team[self-1]; len(sk.Files) > 0 && m.SkillDir != "" {
+				o.WriteString(skillFiles(sk, filepath.Join(m.SkillDir, sk.Name), cmds != nil))
+			}
 		}
 	}
 	if r.ReadOnly() {
@@ -221,6 +228,28 @@ Keep the notes useful to the next agent who has never seen this project. When yo
 		fmt.Fprintf(&o, "\nYour role may only create, edit, or delete paths matching: %s. Other paths are read-only to you; ask the teammate who owns them.\n", strings.Join(r.Writable, ", "))
 	}
 	return provider.System{Shared: b.String(), Own: o.String()}
+}
+
+// maxListedFiles is how many of a skill's files its prompt names.
+const maxListedFiles = 40
+
+// skillFiles tells an agent where a skill's files are, which the skill's
+// instructions name relative to its folder.
+func skillFiles(sk *skill.Skill, dir string, commands bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nThis skill's files, which its instructions name relative to its folder, are in %s (read-only). Read one with read_skill_file, path %s/<file>", dir, sk.Name)
+	if commands {
+		fmt.Fprintf(&b, "; run its scripts with run_command by their full path, e.g. %s", filepath.Join(dir, "scripts", "<script>"))
+	}
+	b.WriteString(":\n")
+	for i, f := range sk.Files {
+		if i == maxListedFiles {
+			fmt.Fprintf(&b, "- … and %d more (list them with read_skill_file, path %s)\n", len(sk.Files)-maxListedFiles, sk.Name)
+			break
+		}
+		fmt.Fprintf(&b, "- %s\n", f)
+	}
+	return b.String()
 }
 
 func consensus(parallel bool) string {

@@ -524,6 +524,8 @@ func (f *form) where() string {
 		return "GitHub repository, optional: " + value(&f.repo, "empty")
 	case "branch":
 		return "Branch, optional, created if it doesn't exist: " + value(&f.branch, "empty")
+	case "reviewed":
+		return "I've read the repository's agent guidance, " + strings.Join(f.review.Files, ", ") + ", checkbox, " + check(f.reviewed)
 	case "mode":
 		if f.parallel {
 			return "Mode: parallel."

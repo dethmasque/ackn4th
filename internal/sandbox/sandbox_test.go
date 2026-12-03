@@ -223,4 +223,12 @@ func TestFixedDir(t *testing.T) {
 	if res := run(t, cfg, sh("echo hi > out.txt", "echo hi> out.txt")); res.ExitCode != 0 {
 		t.Errorf("the workspace should stay writable: %s", res.Output)
 	}
+	if runtime.GOOS != "windows" {
+		// A skill's scripts run from their read-only copy.
+		script := filepath.Join(fixed, "hi.sh")
+		os.WriteFile(script, []byte("#!/bin/sh\necho from-skill\n"), 0o700)
+		if res := run(t, cfg, script); res.ExitCode != 0 || !strings.Contains(res.Output, "from-skill") {
+			t.Errorf("a script in the fixed dir should run: %d %s", res.ExitCode, res.Output)
+		}
+	}
 }

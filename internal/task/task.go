@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/dethmasque/ackn4th/internal/gitcmd"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -134,6 +135,11 @@ type Task struct {
 	// Branch is the git branch the task works on (--branch), checked out
 	// or created when it started.
 	Branch string `json:"branch,omitempty"`
+	// Commit is the git commit the workspace was on when the task last
+	// started or resumed, and Uncommitted how many files had changes not
+	// in it: where the code the agents worked on, and ran, came from.
+	Commit      string `json:"commit,omitempty"`
+	Uncommitted int    `json:"uncommitted,omitempty"`
 	// DraftPR opens a draft pull request with the agents' changes when the
 	// task completes; PR is its URL once opened.
 	DraftPR    bool      `json:"draft_pr,omitempty"`
@@ -288,6 +294,23 @@ func (s *Store) DataDir() string { return filepath.Dir(s.Root) }
 // SummaryPath is the task's end-of-run summary, rewritten whenever a run
 // ends: the outcome, what each agent reported and the to-dos.
 func (s *Store) SummaryPath(id string) string { return filepath.Join(s.Dir(id), "summary.md") }
+
+// Origin says which commit the workspace was on at the task's latest
+// start, as "commit 1a2b3c4d5e6f, 3 files uncommitted"; "" outside git.
+func (t *Task) Origin() string {
+	if t.Commit == "" {
+		return ""
+	}
+	s := "commit " + gitcmd.Short(t.Commit)
+	switch t.Uncommitted {
+	case 0:
+	case 1:
+		s += ", 1 file uncommitted"
+	default:
+		s += fmt.Sprintf(", %d files uncommitted", t.Uncommitted)
+	}
+	return s
+}
 
 // ScratchPath is agent n's (0-based) private directory for its commands:
 // their HOME, TMPDIR and caches.

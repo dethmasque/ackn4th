@@ -409,7 +409,11 @@ func (m *model) taskBody(l *Live, inner int) []string {
 		section(fmt.Sprintf("FOLLOW-UP %d · round %d", i+1, f.Round), cyan)
 		out = append(out, prose(f.Prompt, inner, pText)...)
 	}
-	out = append(out, "", " "+bold(pLime("WORKSPACE"))+"  "+pText(workspace.Tilde(t.Workspace)))
+	ws := pText(workspace.Tilde(t.Workspace))
+	if o := t.Origin(); o != "" {
+		ws += pDim(" · at " + o)
+	}
+	out = append(out, "", " "+bold(pLime("WORKSPACE"))+"  "+ws)
 	if t.Reason != "" {
 		label, c := "WHY IT STOPPED", amber
 		switch t.Status {

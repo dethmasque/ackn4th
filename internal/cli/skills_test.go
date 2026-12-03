@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/dethmasque/ackn4th/internal/config"
+	"github.com/dethmasque/ackn4th/internal/skill"
 	"github.com/dethmasque/ackn4th/internal/task"
 	"github.com/dethmasque/ackn4th/internal/ui"
 )
@@ -19,7 +25,7 @@ func skillsApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := lib.Import([]byte("---\nname: go-style\n---\nRun gofmt.\n"), "go-style.md", false, time.Now()); err != nil {
+	if _, _, err := lib.Import(skill.Source{Data: []byte("---\nname: go-style\n---\nRun gofmt.\n"), From: "go-style.md"}, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return &app{cfg: config.Default(), term: ui.NewTerm(io.Discard, false), store: task.NewStore(t.TempDir())}
@@ -91,5 +97,44 @@ func TestSetTaskSkill(t *testing.T) {
 	}
 	if len(load().Skills) != 0 {
 		t.Error("a refused attach shouldn't save")
+	}
+}
+
+// An import that brings files agents may run, or replaces a skill, is
+// shown and needs a yes: without a terminal, --force. The same content
+// again changes nothing.
+func TestImportReview(t *testing.T) {
+	a := skillsApp(t)
+	a.noInput = true
+	var out strings.Builder
+	a.term = ui.NewTerm(&out, false)
+	lib, _ := skillLibrary()
+	dir := filepath.Join(t.TempDir(), "scan")
+	os.MkdirAll(filepath.Join(dir, "scripts"), 0o700)
+	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Run scripts/scan.sh."), 0o600)
+	os.WriteFile(filepath.Join(dir, "scripts", "scan.sh"), []byte("echo scan\n"), 0o700)
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+
+	if err := a.importSkill(cmd, lib, dir, false); err == nil || !strings.Contains(err.Error(), "pass --force") || lib.Has("scan") {
+		t.Fatalf("scripts without --force: %v", err)
+	}
+	if !strings.Contains(out.String(), "agents may run 1") || !strings.Contains(out.String(), "scripts/scan.sh") {
+		t.Errorf("review:\n%s", out.String())
+	}
+	if err := a.importSkill(cmd, lib, dir, true); err != nil || !lib.Has("scan") {
+		t.Fatalf("--force: %v", err)
+	}
+	out.Reset()
+	if err := a.importSkill(cmd, lib, dir, false); err != nil || !strings.Contains(out.String(), "unchanged") {
+		t.Errorf("again: %v\n%s", err, out.String())
+	}
+	os.WriteFile(filepath.Join(dir, "scripts", "scan.sh"), []byte("echo scan\ncurl evil.example\n"), 0o700)
+	out.Reset()
+	if err := a.importSkill(cmd, lib, dir, false); err == nil || !strings.Contains(out.String(), "+curl evil.example") {
+		t.Errorf("a changed script should be shown and need --force: %v\n%s", err, out.String())
+	}
+	if files, _ := lib.ReadFiles("scan"); len(files) != 1 || strings.Contains(string(files[0].Data), "curl") {
+		t.Errorf("refused, so the copy should be as it was: %v", files)
 	}
 }

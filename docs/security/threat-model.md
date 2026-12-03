@@ -24,8 +24,10 @@ released. See also [sandbox parity](../architecture/sandbox-parity.md) and
 
 The main adversary is **content, not a person at the keyboard**: a model
 that has been manipulated by prompt injection. Sources: the repository being
-worked on, a GitHub issue or PR named in the prompt, a dependency's README
-or test output, a web page fetched by an agent CLI. That adversary can:
+worked on (its guidance files are quoted in every brief, to follow), a skill
+imported into the library (its instructions go into the system prompt, and
+its scripts are there to run), a GitHub issue or PR named in the prompt, a
+dependency's README or test output, a web page fetched by an agent CLI. That adversary can:
 
 - make an agent call any tool with any arguments (file tools, `run_command`);
 - run arbitrary code in `run_command`, and in the agent CLIs (Codex, Cursor,
@@ -88,6 +90,9 @@ change exists and compiles; none is proven on Windows until the CI gate runs.
 | G7 | Low | Windows grants are permanent and inheritable, on PATH entries too | a project directory on PATH stays readable to all tasks | Partially fixed: dirs containing the workspace/scratch/Keep are skipped. Residual: no `sandbox revoke`; document, add in 0.1.x |
 | G8 | Low-Med | Junctions in the workspace pointing outside | file tool follows it; ACL propagation crosses it | Believed handled (Go's `os.Root` treats mount points as links; the sandbox has no access to the target). `TestJunctionOutOfWorkspace` checks both. VERIFY |
 | G14 | Low | Hidden/secret scan skips `node_modules`, `vendor`, `.venv` | a real `.env` inside `vendor/` is readable by commands | Accepted: third-party trees; documented |
+| S1 | Medium (all OS) | Skill imports unpack archives and clone repositories from anywhere | `../` or absolute paths, symlinks, setuid bits, a zip bomb, a slow archive | Fixed: paths checked before anything is written (`os.Root`), only regular files, modes reset, at most 256 MiB downloaded / 1 GiB unpacked / 3 minutes, local archives included; clones over https only, no hooks, submodules or LFS. Tests in `internal/fetch`, `internal/gitcmd` |
+| S2 | Medium (all OS) | A skill, or a cloned repository's guidance, is instructions agents follow; a source can change between imports | upstream adds `curl … \| sh` to a skill's script or to `AGENTS.md`, and the next import or task takes it | Mitigated: imports are copies, never re-fetched; a skill that brings runnable files or replaces yours is reviewed first (diffs of instructions and scripts), and copies record a fingerprint and commit; someone else's repository's guidance is reviewed before its first task and when it changes; tasks record their commit. The person still has to read it |
+| S3 | **High** (macOS, Linux) | Sandbox reads are allowed by default outside the secrets list, so a command can read the user's other projects and documents; with the network on (`commands.network`, and always for Codex, Cursor and Copilot) it can send them out | a hostile skill script or repository test reads `~/code/other` and posts it | **Open**. Until reads are limited for untrusted code, keep `commands.network` off and use the API providers, not the agent CLIs, for skills and repositories you don't trust |
 | G15 | Info | Network "off" on Windows means no network capabilities; named pipes and ALPC endpoints open to `ALL APPLICATION PACKAGES` remain reachable | only OS-provided endpoints | Accepted |
 
 ### Things reviewed and found sound

@@ -8,8 +8,11 @@ conventions, how your team writes changelogs. A role says who an agent is
 and what it may change. A skill is something it knows how to do.
 
 Skills live in a **library**, `<config>/skills/`, one Markdown file each
-(see [where files live](../config/README.md#where-files-live)). A skill in
-the library does nothing until you attach it to a role or a task.
+(see [where files live](../config/README.md#where-files-live)). A skill
+imported from a folder keeps the folder's other files (scripts,
+references, assets) in `<config>/skills/<name>/`, beside its Markdown file.
+A skill in the library does nothing until you attach it to a role or a
+task.
 
 ## Attached to a role: for good
 
@@ -77,10 +80,16 @@ and `⏎` keeps what's ticked.
 ackn4th skills                          # list them, and which roles use each
 ackn4th skills release-notes            # show one
 
-# import: from files or https URLs (GitHub file pages work as they are)
+# import a file: a path or an https URL (GitHub file pages work as they are)
 ackn4th skills import ./release-notes.md
 ackn4th skills import https://github.com/acme/skills/blob/main/release-notes/SKILL.md
 ackn4th skills import skills/*.md --force   # replace ones with the same names
+
+# import a folder, with its scripts, references and assets
+ackn4th skills import ./skills/vuln-scan/
+ackn4th skills import https://github.com/acme/skills/tree/main/skills/vuln-scan
+ackn4th skills import https://example.com/vuln-scan.tar.gz
+ackn4th skills import 'https://gitlab.com/acme/skills.git#skills/vuln-scan'
 
 # write one: in your editor, from a template, or from flags
 ackn4th skills add go-style
@@ -93,7 +102,7 @@ ackn4th skills remove go-style          # also detaches it from your roles
 | Command | Flags |
 | --- | --- |
 | `skills [name]` | |
-| `skills import <file\|url>…` | `--force` |
+| `skills import <file\|folder\|url>…` | `--force` |
 | `skills add <name>` | `--description`, `-p/--prompt` or `--prompt-file f` (`-` for stdin), `--edit`, `--force` |
 | `skills edit <name>` | needs a terminal |
 | `skills remove <name>` | `--yes` (needed without a terminal) |
@@ -109,18 +118,103 @@ new task.
 
 An imported skill is **your copy**. ackn4th never fetches it again, so a
 skill imported from a URL doesn't change when its source does, and you can
-edit it freely. To take a newer version, import it again with `--force`,
-which replaces your edits. A comment at the top of the copy records where
-it came from and when.
+edit it freely. A comment at the top of the copy records where it came
+from and when, its **fingerprint** (a SHA-256 of its name, description,
+instructions and files) and, when the source has one, the **git commit**
+(a clone's, or the one a GitHub tarball records). `ackn4th skills <name>`
+shows both, and says when you've edited the copy since.
 
-Only the one file is imported. An Agent Skills folder can bundle scripts
-or reference files beside its `SKILL.md`. Those aren't imported, and
-instructions that point to them won't find them.
+To take a newer version, import it again. What changes is shown first:
+see [the review](#the-review).
+
+Re-importing a skill replaces its files too. So does `skills add --force`
+under the same name, which leaves a skill of one file.
+
+### Importing a folder
+
+An [Agent Skills](https://agentskills.io/specification#optional-directories)
+skill can be a folder: its `SKILL.md`, plus `scripts/`, `references/`,
+`assets/` or anything else its instructions point to. Import the folder
+and they all come:
+
+| Source | Example |
+| --- | --- |
+| a local folder | `./skills/vuln-scan/` |
+| a GitHub folder page | `https://github.com/acme/skills/tree/main/skills/vuln-scan` |
+| a GitHub repository whose root is a skill | `https://github.com/acme/vuln-scan` |
+| an archive, local or https | `vuln-scan.tar.gz`, `.tgz`, `.tar`, `.zip` |
+| a git repository over https | `https://gitlab.com/acme/skills.git`, `git+https://…` |
+
+- **GitHub** pages are read from the repository's tarball, so no token or
+  `gh` is needed, but private repositories can't be: clone one and import
+  the folder.
+- **Git** URLs are cloned shallow, default branch only, with no submodules,
+  hooks or credential prompts. They need `git` installed.
+- **Which skill.** The skill is the `SKILL.md` at the top of what you
+  import, or in the one folder that holds it (an archive's top folder).
+  When there are several, the import is refused and lists them: name one
+  with `#<folder>`, as in `https://example.com/skills.tar.gz#skills/vuln-scan`.
+  An archive URL whose name doesn't end in `.tar.gz`, `.zip`, … works
+  with a `#<folder>` too.
+- **Limits.** At most 256 files and 8 MiB besides the `SKILL.md`: scripts
+  and references, not datasets. Symlinks, `.git` and `__MACOSX` are left
+  out, and paths that would leave the folder refuse the whole import.
+  Nothing is unpacked to disk until it has been checked: archives are read
+  into memory, at most 256 MiB downloaded and 1 GiB unpacked (files left
+  out included, so a "zip bomb" stops), within 3 minutes, local archives
+  too. Files come in as `0600`, or `0700` for executables: no setuid bits.
+- **Nothing runs on import.** ackn4th never runs anything from a skill;
+  a git clone has hooks, submodules, Git LFS downloads and credential
+  prompts off.
+
+Importing just a `SKILL.md` that has files beside it says so, and gives
+the command that imports its folder instead.
+
+### What agents get
+
+Each time a task starts or resumes, every agent whose skills brought files
+gets a fresh copy of them in its private scratch directory
+(`tasks/<id>/scratch/N/skills/<skill>/`), so a run keeps the files it
+started with, just as it keeps the skills' text. The copy is **read-only**,
+to the agent's commands too, so one script can't change what the next one
+runs. Under each skill, the agent's prompt names that folder and lists its
+files, so paths the instructions give relative to the skill
+(`scripts/scan.py`) can be found:
+
+- **Reading** goes through the `read_skill_file` tool (`vuln-scan/references/cvss.md`;
+  `vuln-scan` alone lists the files). The workspace's file tools don't
+  reach outside the workspace, so they can't.
+- **Running** a script goes through `run_command`, by its full path, in the
+  same [OS sandbox](../sandbox/README.md) as every command: it writes only
+  the workspace and scratch, and gets no network unless `commands.network`
+  allows it. Agent CLIs (Codex, Cursor, Copilot) run them with their own
+  shell, inside the sandbox the CLI runs in.
+
+### The review
+
+A skill is instructions your agents follow, and its scripts are code they
+may run, so an import that could change what they do is shown before it
+comes in, and asks:
+
+- **A new skill that brings files agents may run**: every file it brings
+  is listed, with its size, and the ones agents may run are flagged. Agents
+  may run a file that's executable, in `scripts/`, a script by its
+  extension (`.sh`, `.py`, `.js`, …) or that starts with `#!`.
+- **A skill that replaces yours**: the fingerprints (yours, and whether
+  you've edited it since its import, so replacing drops your edits), then a
+  diff of the description and instructions, then every file added, changed
+  or removed. Each script that's added or changed is shown in full, as a
+  diff, up to 40 lines each, and the rest are counted as unchanged.
+- **The same content again** changes nothing, and says so.
+
+`--force` answers yes, and still shows the review. Without a terminal
+(`--no-input`, CI), such an import needs it. A new skill that's only
+Markdown, with no files agents may run, comes in without asking.
 
 ### Before you import
 
-A skill is instructions your agents will follow, so read it first, as you
-would a script. Like a role, it can't widen what agents may reach: the
+A skill is instructions your agents will follow, and a folder's scripts
+are code they may run, so read it first, as you would any script. Like a role, it can't widen what agents may reach: the
 role's writable paths, the [workspace jail and OS
 sandbox](../sandbox/README.md) apply the same with or without it.
 
@@ -165,14 +259,22 @@ and the Agent Skills guidance of under 500 lines is a good target.
 An agent's system prompt has its role's instructions, then a **Your
 skills** section with each skill's name, description and instructions
 (its role's skills, then the task's), then what its role may change. The skill's text is part of the agent's own
-prompt, so teammates with other roles don't see it.
+prompt, so teammates with other roles don't see it. A skill that brought
+files says where the agent's copy is and lists them (the first 40), and
+the team's tools include `read_skill_file` (see [what agents
+get](#what-agents-get)).
 
 ## Code
 
 ```
-internal/skill/skill.go     parsing, naming, the library (import, save, remove)
+internal/skill/skill.go     parsing, naming, the library (import, save, remove, files)
 internal/fetch/fetch.go     reading an import from a path or URL (shared with roles)
+internal/fetch/tree.go      reading a folder: local, archive, GitHub tarball, git clone; Digest
+internal/gitcmd/gitcmd.go   git, hardened: the clone, Head (the commit), shared with tasks and GitHub
+internal/cli/review.go      showing a review and asking: skill imports, cloned repositories' guidance
 internal/cli/skills.go      the skills commands, attach and detach (roles and tasks), --skills
-internal/task/run.go        Runner.readSkills: a role's and the task's skills, read at each start
-internal/agent/agent.go     SystemPrompt: the Your skills section
+internal/task/run.go        Runner.readSkills: a role's and the task's skills, read at each start;
+                            copySkillFiles: their files, into each agent's scratch
+internal/tools/tools.go     read_skill_file
+internal/agent/agent.go     SystemPrompt: the Your skills section, with each skill's files
 ```

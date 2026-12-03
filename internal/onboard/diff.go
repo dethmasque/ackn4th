@@ -161,6 +161,18 @@ func unified(edits []edit, ctx int) (string, int, int) {
 	return b.String(), adds, dels
 }
 
+// Unified diffs old against new text with ctx lines of context: the
+// hunks (no file headers) and how many lines were added and removed. ok is
+// false when they differ in too many lines to diff.
+func Unified(old, new string, ctx int) (body string, adds, dels int, ok bool) {
+	edits, ok := diffLines(splitLines(old), splitLines(new))
+	if !ok {
+		return "", 0, 0, false
+	}
+	body, adds, dels = unified(edits, ctx)
+	return body, adds, dels, true
+}
+
 func splitLines(s string) []string {
 	if s == "" {
 		return nil

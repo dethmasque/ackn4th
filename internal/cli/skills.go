@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,7 +53,7 @@ nothing until you attach them:
                --task <task> for one that exists)
 
 Skill files have the Agent Skills SKILL.md shape, so existing skills import
-as they are. An imported skill is your copy: ackn4th never fetches it again,
+as they are, from a file or from a folder with its scripts and references. An imported skill is your copy: ackn4th never fetches it again,
 so edit it freely, and import again to take a newer version.`
 
 func skillsCmd(a *app) *cobra.Command {
@@ -62,7 +63,7 @@ func skillsCmd(a *app) *cobra.Command {
 		Short:   "List, show, add, edit, import and attach skills",
 		Long:    skillsLong,
 		Example: `  ackn4th skills
-  ackn4th skills import https://github.com/acme/skills/blob/main/release-notes/SKILL.md
+  ackn4th skills import https://github.com/acme/skills/tree/main/release-notes
   ackn4th skills attach release-notes release_manager
   ackn4th skills attach owasp-audit --task "Rate limiting"
   ackn4th skills release-notes`,
@@ -81,7 +82,7 @@ func skillsCmd(a *app) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				a.showSkill(sk, skillUsers(reg, sk.Name))
+				a.showSkill(lib, sk, skillUsers(reg, sk.Name))
 				return nil
 			}
 			a.listSkills(lib, reg)
@@ -98,7 +99,7 @@ func (a *app) listSkills(lib skill.Library, reg *role.Registry) {
 	if len(all) == 0 && len(bad) == 0 {
 		t.Box("SKILLS", []string{
 			"no skills yet: " + t.Gray(lib.Dir),
-			"import one with " + t.Lime("ackn4th skills import <file|url>") + ", or write one with " + t.Lime("ackn4th skills add <name>"),
+			"import one with " + t.Lime("ackn4th skills import <file|folder|url>") + ", or write one with " + t.Lime("ackn4th skills add <name>"),
 		})
 		return
 	}
@@ -118,21 +119,40 @@ func (a *app) listSkills(lib skill.Library, reg *role.Registry) {
 	t.Println(t.Gray("  change:  "), t.Lime("ackn4th skills add | edit | import | remove | attach | detach"))
 }
 
-func (a *app) showSkill(sk *skill.Skill, users []string) {
+func (a *app) showSkill(lib skill.Library, sk *skill.Skill, users []string) {
 	t := a.term
 	roles := t.Gray("none: attach it with ackn4th skills attach " + sk.Name + " <role>")
 	if len(users) > 0 {
 		roles = strings.Join(users, "  ")
 	}
-	lines := t.KV(
-		[2]string{"name", t.Lime(sk.Name)},
-		[2]string{"roles", roles},
-		[2]string{"file", t.Gray(sk.Source)},
-	)
+	kv := [][2]string{
+		{"name", t.Lime(sk.Name)},
+		{"roles", roles},
+		{"file", t.Gray(sk.Source)},
+	}
+	if sk.Imported != "" {
+		imported := a.fingerprint(sk.Imported, sk.Commit)
+		if now, err := lib.Digest(sk); err == nil && now != sk.Imported {
+			imported += t.Amber(" · edited since") + t.Gray(" (now ") + a.fingerprint(now, "") + t.Gray(")")
+		}
+		kv = append(kv, [2]string{"imported", imported})
+	}
+	lines := t.KV(kv...)
 	if sk.Description != "" {
 		lines = append(lines, "")
 		for _, l := range ui.Wrap(sk.Description, t.Width-8) {
 			lines = append(lines, t.Bold(l))
+		}
+	}
+	if n := len(sk.Files); n > 0 {
+		lines = append(lines, "", t.Bold(fmt.Sprintf("%d more %s", n, plural(n, "file", "files")))+t.Gray(" in "+strings.TrimSuffix(sk.Source, ".md")+string(filepath.Separator)+" · agents get a copy at each start"))
+		const shown = 20
+		for i, f := range sk.Files {
+			if i == shown {
+				lines = append(lines, t.Gray(fmt.Sprintf("  … and %d more", n-shown)))
+				break
+			}
+			lines = append(lines, "  "+f)
 		}
 	}
 	lines = append(lines, "", t.Bold("instructions"))
@@ -169,14 +189,39 @@ func (a *app) skillArg(args []string, lib skill.Library, verb string) (string, e
 func skillImportCmd(a *app) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
-		Use:   "import <file|url>...",
-		Short: "Copy skill files into your library from paths or https URLs",
-		Long: `Copy skill files into <config>/skills/. A GitHub file page
-(github.com/…/blob/…) is read from its raw form.
+		Use:   "import <file|folder|url>...",
+		Short: "Copy skills into your library from files, folders, archives or https URLs",
+		Long: `Copy skills into <config>/skills/, from:
+
+  a file          ./release-notes.md, or an https URL to one; a GitHub file
+                  page (github.com/…/blob/…) is read from its raw form
+  a folder        ./skills/release-notes/: its SKILL.md and the files beside
+                  it (scripts/, references/, assets/, …)
+  GitHub          a folder page (github.com/o/r/tree/<ref>/<path>) or a
+                  whole repository (github.com/o/r), read from its tarball:
+                  public repositories only, and no token is needed
+  an archive      .tar.gz, .tgz, .tar or .zip, local or over https
+  a git URL       https://….git (or git+https://…), cloned shallow; needs git
+
+In a folder, archive or repository, the skill is the SKILL.md at the top,
+or in the one folder that holds it (an archive's top folder). One holding
+several skills is refused: name one with #<folder>, as in
+https://example.com/skills.tar.gz#skills/release-notes. Files beside it
+come too, at most ` + fmt.Sprint(skill.MaxFiles) + ` of them and ` + fmt.Sprint(skill.MaxFilesBytes>>20) + ` MiB; symlinks and .git are left out.
 
 The library keeps a copy: ackn4th never fetches it again, so you can edit
-it (ackn4th skills edit), and importing again replaces it with the newer
-version. A comment at the top of the copy records where it came from.
+it (ackn4th skills edit), and importing again replaces it, files and all,
+with the newer version. A comment at the top of the copy records where it
+came from, its fingerprint (a SHA-256 of its instructions and files) and
+the git commit, when the source has one; ` + "`ackn4th skills <name>`" + ` shows them,
+and whether you've edited the copy since.
+
+Before a skill that brings files agents may run (executables, scripts/,
+scripts by their extension or a #! line) comes in, or one replaces yours,
+it's shown: the files agents may run, and against your copy, a diff of
+the instructions and of every script that changes. Then you're asked;
+--force answers yes, and without a terminal it's needed. The same content
+again changes nothing.
 
 A skill file is Markdown instructions, optionally after front matter, the
 Agent Skills SKILL.md shape:
@@ -188,14 +233,15 @@ Agent Skills SKILL.md shape:
   The instructions the agent follows…
 
 Without a name, the skill is named for its file, or for its folder when the
-file is SKILL.md (skills/release-notes/SKILL.md is release-notes). Only the
-one file is imported: scripts or references a skill folder bundles beside
-it are not.
+file is SKILL.md (skills/release-notes/SKILL.md is release-notes).
 
-A skill is instructions your agents will follow: read it first. Importing
-attaches it to nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
+A skill is instructions your agents will follow, and its scripts are code
+they may run (in the sandbox): read it first. Importing attaches it to
+nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 		Example: `  ackn4th skills import ./release-notes.md
-  ackn4th skills import https://github.com/acme/skills/blob/main/release-notes/SKILL.md
+  ackn4th skills import ./skills/vuln-scan/
+  ackn4th skills import https://github.com/acme/skills/tree/main/skills/vuln-scan
+  ackn4th skills import https://example.com/skills.tar.gz#skills/vuln-scan
   ackn4th skills import skills/*.md --force`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -220,7 +266,7 @@ attaches it to nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "replace a skill with the same name")
+	cmd.Flags().BoolVar(&force, "force", false, "import without asking: replace a skill with the same name, and take files agents may run (the review is still shown)")
 	return cmd
 }
 
@@ -228,33 +274,188 @@ attaches it to nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 // skill name: names are kebab-case, so never contain these.
 func looksLikeSource(arg string) bool { return strings.ContainsAny(arg, `/\.:`) }
 
-// importSkill copies one skill file from src (a path or URL) into lib,
-// asking before it replaces one, and reports it once it's in.
+// importSkill copies one skill from src (a file, a folder, an archive or
+// a URL) into lib, asking before it replaces one, and reports it once it's
+// in.
 func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, force bool) error {
-	data, err := fetch.Get(cmd.Context(), src, skill.MaxSize, "skill file")
-	var sk *skill.Skill
-	var path string
 	from := src // the copy's note: a local path, in full
 	if !strings.Contains(src, "://") {
 		if abs, err := filepath.Abs(src); err == nil {
 			from = abs
 		}
 	}
-	if err == nil {
-		sk, path, err = lib.Import(data, from, force, time.Now())
+	var in skill.Source
+	if fetch.IsTree(src) {
+		files, err := fetch.Tree(cmd.Context(), src, skill.FilesLimits)
+		if err != nil {
+			return err
+		}
+		if in, err = skill.FromFolder(files, from); err != nil {
+			return err
+		}
+	} else {
+		data, err := fetch.Get(cmd.Context(), src, skill.MaxSize, "skill file")
+		if err != nil {
+			return err
+		}
+		in = skill.Source{Data: data, From: from}
 	}
-	if errors.Is(err, skill.ErrExists) && a.confirm(err, "replace it?") == nil {
-		sk, path, err = lib.Import(data, from, true, time.Now())
+	rv, err := lib.Review(in)
+	if err != nil {
+		return err
 	}
+	if rv.Unchanged() {
+		a.term.Println(a.term.Gray("  "+rv.Skill.Name+" is unchanged: your copy already has this ("), a.fingerprint(rv.Digest, ""), a.term.Gray(")"))
+		return nil
+	}
+	// A skill that replaces yours, or brings files agents may run, is
+	// shown before it comes in.
+	if rv.Exists || len(rv.Runnable) > 0 {
+		q, why := "import it?", "it brings files your agents may run"
+		if rv.Exists {
+			q, why = "replace yours?", "a skill named "+rv.Skill.Name+" is in your library"
+		}
+		refuse := fmt.Errorf("%s: read it, then pass --force to import it", why)
+		if err := a.review("IMPORT "+strings.ToUpper(rv.Skill.Name), a.skillReview(rv, lib), true, q, refuse, force); err != nil {
+			return err
+		}
+	}
+	sk, path, err := lib.Import(in, true, time.Now())
 	if err != nil {
 		return err
 	}
 	note := ""
+	if n := len(sk.Files); n > 0 {
+		note = fmt.Sprintf(", %d more %s in %s", n, plural(n, "file", "files"), lib.FilesDir(sk.Name))
+	}
 	if sk.Renamed != "" {
-		note = ", renamed from " + sk.Renamed + ": skill names are kebab-case"
+		note += ", renamed from " + sk.Renamed + ": skill names are kebab-case"
 	}
 	a.term.Println(a.term.Green("✓ "), "imported ", a.term.Lime(sk.Name), a.term.Gray(" ("+path+note+")"))
+	if folder := skillFolder(src); folder != "" && len(in.Files) == 0 {
+		a.term.Println(a.term.Gray("  only its SKILL.md: to bring the files beside it too, import its folder: "), a.term.Lime("ackn4th skills import "+folder+" --force"))
+	}
 	return nil
+}
+
+// skillFolder is the folder a SKILL.md was imported from, when it may hold
+// more files: a local folder that does, or a GitHub file page's folder
+// (which can't be checked without the API). "" otherwise.
+func skillFolder(src string) string {
+	if strings.Contains(src, "://") {
+		if i := strings.IndexAny(src, "?#"); i >= 0 {
+			src = src[:i]
+		}
+	}
+	if !strings.EqualFold(path.Base(strings.ReplaceAll(src, `\`, "/")), "SKILL.md") {
+		return ""
+	}
+	if strings.Contains(src, "://") {
+		if rest, ok := strings.CutPrefix(src, "https://github.com/"); ok && strings.Contains(rest, "/blob/") {
+			return "https://github.com/" + strings.Replace(path.Dir(rest), "/blob/", "/tree/", 1)
+		}
+		return ""
+	}
+	dir := filepath.Dir(src)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !strings.EqualFold(e.Name(), "SKILL.md") && !strings.HasPrefix(e.Name(), ".") {
+			return dir
+		}
+	}
+	return ""
+}
+
+// skillReview shows what importing a skill brings: its fingerprint, the
+// files agents may run and, against the library's copy, what changes.
+func (a *app) skillReview(rv *skill.Review, lib skill.Library) []string {
+	t := a.term
+	sk := rv.Skill
+	kv := [][2]string{{"from", sk.Source}, {"fingerprint", a.fingerprint(rv.Digest, rv.Commit)}}
+	if old := rv.Old; old != nil {
+		yours := a.fingerprint(rv.OldDigest, old.Commit)
+		if old.Imported != "" && old.Imported != rv.OldDigest {
+			yours += t.Amber(" · edited since its import: replacing it drops your edits")
+		}
+		kv = append(kv, [2]string{"yours", yours})
+	}
+	lines := t.KV(kv...)
+	if !rv.Exists || rv.Old == nil {
+		if rv.Exists {
+			lines = append(lines, "", t.Amber("replaces a skill file that can't be read: ")+lib.Path(sk.Name))
+		}
+		return append(lines, a.skillFiles(rv)...)
+	}
+	old := rv.Old
+	text := func(s *skill.Skill) []byte {
+		return []byte(s.Description + "\n\n" + strings.TrimSpace(s.Prompt) + "\n")
+	}
+	if before, after := text(old), text(sk); string(before) == string(after) {
+		lines = append(lines, "", t.Bold("instructions")+t.Gray(" unchanged"))
+	} else {
+		lines = append(lines, "", t.Bold("instructions")+t.Gray(" change"+diffStat(before, after)))
+		lines = append(lines, a.diffLines(before, after)...)
+	}
+	if len(rv.Changes) > 0 {
+		lines = append(lines, "", t.Bold("files"))
+	}
+	changed := 0
+	for _, c := range rv.Changes {
+		if c.Op != 'D' {
+			changed++
+		}
+	}
+	for _, c := range rv.Changes {
+		tag := ""
+		if c.Runnable {
+			tag = t.Amber(" · agents may run it")
+		}
+		switch c.Op {
+		case 'A':
+			lines = append(lines, t.Green("  + ")+c.Path+tag)
+		case 'D':
+			lines = append(lines, t.Red("  − ")+c.Path+tag)
+		default:
+			lines = append(lines, t.Amber("  ~ ")+c.Path+t.Gray(diffStat(c.Old, c.New))+tag)
+		}
+		// What agents may run is shown, not just named.
+		if c.Runnable && c.Op != 'D' {
+			lines = append(lines, a.diffLines(c.Old, c.New)...)
+		}
+	}
+	if n := len(rv.Files) - changed; n > 0 {
+		lines = append(lines, t.Gray(fmt.Sprintf("  %d more %s unchanged", n, plural(n, "file", "files"))))
+	}
+	return lines
+}
+
+// skillFiles lists every file a skill brings, with its size, flagging
+// the ones agents may run: what isn't shown can't be reviewed.
+func (a *app) skillFiles(rv *skill.Review) []string {
+	t := a.term
+	if len(rv.Files) == 0 {
+		return []string{"", t.Bold("files") + t.Gray(" none besides SKILL.md")}
+	}
+	head := fmt.Sprintf(" %d besides SKILL.md", len(rv.Files))
+	if n := len(rv.Runnable); n > 0 {
+		head += fmt.Sprintf("; agents may run %d (in the sandbox): read %s first", n, plural(n, "it", "them"))
+	}
+	lines := []string{"", t.Bold("files") + t.Gray(head)}
+	for _, f := range rv.Files {
+		l := "  " + f.Path + t.Gray("  "+ui.Bytes(len(f.Data)))
+		if slices.Contains(rv.Runnable, f.Path) {
+			l = "  " + t.Amber(f.Path) + t.Gray("  "+ui.Bytes(len(f.Data))) + t.Amber(" · agents may run it")
+		}
+		lines = append(lines, l)
+	}
+	return lines
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 func skillAddCmd(a *app) *cobra.Command {

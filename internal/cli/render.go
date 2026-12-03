@@ -365,7 +365,11 @@ func header(t *ui.Term, tk *task.Task) {
 	if len(tk.Skills) > 0 {
 		kv = append(kv, [2]string{"skills", t.Lime(strings.Join(tk.Skills, "  ")) + t.Gray(" · every agent follows these")})
 	}
-	kv = append(kv, [2]string{"workspace", t.Lime(tk.Workspace)}, [2]string{"rounds", rounds})
+	where := t.Lime(tk.Workspace)
+	if o := tk.Origin(); o != "" {
+		where += t.Gray(" · at " + o)
+	}
+	kv = append(kv, [2]string{"workspace", where}, [2]string{"rounds", rounds})
 	lines := t.KV(kv...)
 	lines = append(lines, "")
 	for _, l := range ui.Wrap(tk.Prompt, t.Width-8) {
