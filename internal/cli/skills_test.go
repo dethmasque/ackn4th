@@ -116,6 +116,19 @@ func TestImportReview(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
+	// Files that aren't scripts (fonts, references) are shown and asked
+	// about too.
+	ref := filepath.Join(t.TempDir(), "fonts")
+	os.MkdirAll(filepath.Join(ref, "assets"), 0o700)
+	os.WriteFile(filepath.Join(ref, "SKILL.md"), []byte("Use assets/a.ttf."), 0o600)
+	os.WriteFile(filepath.Join(ref, "assets", "a.ttf"), []byte("font"), 0o600)
+	if err := a.importSkill(cmd, lib, ref, false); err == nil || !strings.Contains(err.Error(), "brings 1 file") || lib.Has("fonts") {
+		t.Errorf("files without --force: %v", err)
+	}
+	if !strings.Contains(out.String(), "assets/a.ttf") {
+		t.Errorf("every file should be listed:\n%s", out.String())
+	}
+	out.Reset()
 	if err := a.importSkill(cmd, lib, dir, false); err == nil || !strings.Contains(err.Error(), "pass --force") || lib.Has("scan") {
 		t.Fatalf("scripts without --force: %v", err)
 	}

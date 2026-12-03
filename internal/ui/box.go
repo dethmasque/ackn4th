@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Box draws lines inside a double-ruled frame with an optional title.
@@ -56,6 +58,7 @@ func (t *Term) Table(header []string, rows [][]string) {
 			}
 		}
 	}
+	fit(widths, header, t.Cols)
 	line := func(l, m, r string) string {
 		parts := make([]string, len(widths))
 		for i, w := range widths {
@@ -74,6 +77,9 @@ func (t *Term) Table(header []string, rows [][]string) {
 			if style != nil {
 				c = style(c)
 			}
+			if visibleLen(c) > w {
+				c = ansi.Truncate(c, w, "…")
+			}
 			b.WriteString(" " + pad(c, w) + " " + t.Moss("│"))
 		}
 		return b.String()
@@ -85,6 +91,36 @@ func (t *Term) Table(header []string, rows [][]string) {
 		t.Println(row(r, nil))
 	}
 	t.Println(line("└", "┴", "┘"))
+}
+
+// minColumn is the narrowest fit squeezes a column to, besides its
+// header's width.
+const minColumn = 8
+
+// fit narrows a table's widest columns, one cell at a time, until the
+// table fits cols (0: any width), keeping each at least as wide as its
+// header and minColumn. Cells wider than their column are cut.
+func fit(widths []int, header []string, cols int) {
+	if cols <= 0 {
+		return
+	}
+	total := 1
+	for _, w := range widths {
+		total += w + 3
+	}
+	for total > cols {
+		widest := -1
+		for i, w := range widths {
+			if w > max(visibleLen(header[i]), minColumn) && (widest < 0 || w > widths[widest]) {
+				widest = i
+			}
+		}
+		if widest < 0 {
+			return // as narrow as it goes
+		}
+		widths[widest]--
+		total--
+	}
 }
 
 // Gauge renders a fill bar: [██████░░░░░░] for frac in [0,1].

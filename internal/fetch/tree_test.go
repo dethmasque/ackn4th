@@ -256,3 +256,13 @@ func TestTreeUnpackLimits(t *testing.T) {
 		t.Errorf("cancelled: %v", err)
 	}
 }
+
+// A Windows path isn't read as a URL with scheme "c".
+func TestArchiveExtWindowsPath(t *testing.T) {
+	if got := archiveExt(`C:\Users\x\vuln-scan.tar.gz`); got != ".tar.gz" {
+		t.Errorf("archiveExt = %q", got)
+	}
+	if !IsTree(`C:\Users\x\s.zip`) {
+		t.Error("a local archive by a Windows path is a folder to import")
+	}
+}

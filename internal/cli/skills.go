@@ -216,10 +216,10 @@ came from, its fingerprint (a SHA-256 of its instructions and files) and
 the git commit, when the source has one; ` + "`ackn4th skills <name>`" + ` shows them,
 and whether you've edited the copy since.
 
-Before a skill that brings files agents may run (executables, scripts/,
-scripts by their extension or a #! line) comes in, or one replaces yours,
-it's shown: the files agents may run, and against your copy, a diff of
-the instructions and of every script that changes. Then you're asked;
+Before a skill that brings files comes in, or one replaces yours, it's
+shown: every file, flagging those agents may run (executables, scripts/,
+scripts by their extension or a #! line), and against your copy, a diff
+of the instructions and of every script that changes. Then you're asked;
 --force answers yes, and without a terminal it's needed. The same content
 again changes nothing.
 
@@ -308,10 +308,10 @@ func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, for
 		a.term.Println(a.term.Gray("  "+rv.Skill.Name+" is unchanged: your copy already has this ("), a.fingerprint(rv.Digest, ""), a.term.Gray(")"))
 		return nil
 	}
-	// A skill that replaces yours, or brings files agents may run, is
-	// shown before it comes in.
-	if rv.Exists || len(rv.Runnable) > 0 {
-		q, why := "import it?", "it brings files your agents may run"
+	// A skill that replaces yours, or brings files, is shown before it
+	// comes in: every file, the ones agents may run flagged.
+	if rv.Exists || len(rv.Files) > 0 {
+		q, why := "import it?", fmt.Sprintf("it brings %d %s besides SKILL.md", len(rv.Files), plural(len(rv.Files), "file", "files"))
 		if rv.Exists {
 			q, why = "replace yours?", "a skill named "+rv.Skill.Name+" is in your library"
 		}

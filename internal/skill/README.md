@@ -196,8 +196,10 @@ A skill is instructions your agents follow, and its scripts are code they
 may run, so an import that could change what they do is shown before it
 comes in, and asks:
 
-- **A new skill that brings files agents may run**: every file it brings
-  is listed, with its size, and the ones agents may run are flagged. Agents
+- **A new skill that brings files**: every file it brings is listed, with
+  its size, and the ones agents may run are flagged. Files that aren't
+  scripts count too: references are text agents follow, and assets such as
+  fonts are read by the tools they run. Agents
   may run a file that's executable, in `scripts/`, a script by its
   extension (`.sh`, `.py`, `.js`, …) or that starts with `#!`.
 - **A skill that replaces yours**: the fingerprints (yours, and whether
@@ -208,8 +210,8 @@ comes in, and asks:
 - **The same content again** changes nothing, and says so.
 
 `--force` answers yes, and still shows the review. Without a terminal
-(`--no-input`, CI), such an import needs it. A new skill that's only
-Markdown, with no files agents may run, comes in without asking.
+(`--no-input`, CI), such an import needs it. A new skill that's a single
+Markdown file comes in without asking.
 
 ### Before you import
 

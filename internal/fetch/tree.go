@@ -96,8 +96,11 @@ func split(src string) (string, string) {
 }
 
 func archiveExt(p string) string {
-	if u, err := url.Parse(p); err == nil && u.Scheme != "" {
-		p = u.Path
+	// Only a URL is parsed as one: url.Parse reads C:\x as scheme "c".
+	if strings.Contains(p, "://") {
+		if u, err := url.Parse(p); err == nil {
+			p = u.Path
+		}
 	}
 	for _, e := range archives {
 		if strings.HasSuffix(strings.ToLower(p), e) {
