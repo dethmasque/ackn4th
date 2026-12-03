@@ -83,7 +83,7 @@ ackn4th skills release-notes            # show one
 # import a file: a path or an https URL (GitHub file pages work as they are)
 ackn4th skills import ./release-notes.md
 ackn4th skills import https://github.com/acme/skills/blob/main/release-notes/SKILL.md
-ackn4th skills import skills/*.md --force   # replace ones with the same names
+ackn4th skills import ./tidy.md --expect sha256:3f1a… --replace   # scripts: the fingerprint you reviewed
 
 # import a folder, with its scripts, references and assets
 ackn4th skills import ./skills/vuln-scan/
@@ -102,7 +102,7 @@ ackn4th skills remove go-style          # also detaches it from your roles
 | Command | Flags |
 | --- | --- |
 | `skills [name]` | |
-| `skills import <file\|folder\|url>…` | `--force` |
+| `skills import <file\|folder\|url>…` | `--expect <fingerprint>`, `--replace` |
 | `skills add <name>` | `--description`, `-p/--prompt` or `--prompt-file f` (`-` for stdin), `--edit`, `--force` |
 | `skills edit <name>` | needs a terminal |
 | `skills remove <name>` | `--yes` (needed without a terminal) |
@@ -173,11 +173,13 @@ the command that imports its folder instead.
 ### What agents get
 
 Each time a task starts or resumes, every agent whose skills brought files
-gets a fresh copy of them in its private scratch directory
-(`tasks/<id>/scratch/N/skills/<skill>/`), so a run keeps the files it
-started with, just as it keeps the skills' text. The copy is **read-only**,
-to the agent's commands too, so one script can't change what the next one
-runs. Under each skill, the agent's prompt names that folder and lists its
+gets a fresh copy of them in the task's directory
+(`tasks/<id>/skills/N/<skill>/`), so a run keeps the files it started
+with, just as it keeps the skills' text. The copy is **read-only** to the
+agent's commands, which the sandbox lets read it, and it sits beside
+their scratch directory rather than in it: one script can't change what
+the next one runs, nor swap the folder for a link that `read_skill_file`
+would follow. Credential files (`.env`, keys) are never imported. Under each skill, the agent's prompt names that folder and lists its
 files, so paths the instructions give relative to the skill
 (`scripts/scan.py`) can be found:
 
@@ -193,25 +195,41 @@ files, so paths the instructions give relative to the skill
 ### The review
 
 A skill is instructions your agents follow, and its scripts are code they
-may run, so an import that could change what they do is shown before it
-comes in, and asks:
+may run, so every import is shown before it comes in, and asks:
 
-- **A new skill that brings files**: every file it brings is listed, with
-  its size, and the ones agents may run are flagged. Files that aren't
-  scripts count too: references are text agents follow, and assets such as
-  fonts are read by the tools they run. Agents
-  may run a file that's executable, in `scripts/`, a script by its
-  extension (`.sh`, `.py`, `.js`, …) or that starts with `#!`.
+- **A new skill**: where it's from, its fingerprint in full, its
+  description and instructions, and every file it brings, with its size;
+  every text file is shown in full, and the ones agents may run are
+  flagged (executable, in a `scripts/` or `bin/` folder at any depth, a
+  script or build file by its name, or starting with `#!`). References are
+  text agents follow too, and assets such as fonts are read by the tools
+  they run. When the front matter's `name:` differs from the file's, it
+  says so: that name decides which skill is replaced.
 - **A skill that replaces yours**: the fingerprints (yours, and whether
   you've edited it since its import, so replacing drops your edits), then a
   diff of the description and instructions, then every file added, changed
-  or removed. Each script that's added or changed is shown in full, as a
-  diff, up to 40 lines each, and the rest are counted as unchanged.
+  or removed, executable bits included. Every text file that's added or
+  changed is shown in full, as a diff; the rest are counted as unchanged.
 - **The same content again** changes nothing, and says so.
 
-`--force` answers yes, and still shows the review. Without a terminal
-(`--no-input`, CI), such an import needs it. A new skill that's a single
-Markdown file comes in without asking.
+Nothing is cut: long lines wrap, and control characters (escape codes
+that could move the cursor or rewrite what's on screen) and invisible
+ones (bidi overrides, zero-width) show as `\x1b` or `<U+202E>`. Names with
+them are refused, as are two files whose names differ only in case, and
+credential files (`.env`, keys) are left out.
+
+What's saved is exactly what was shown: the source is downloaded once,
+and the import is refused if the saved copy would differ from it.
+
+In scripts or CI, where nothing can be asked:
+
+1. Run the import once and read the review. It ends with a fingerprint
+   (`sha256:…`).
+2. Run it again with `--expect <that fingerprint>` (the first 16 hex
+   digits are enough). If the source has changed since you read it, the
+   import fails instead of taking the new content.
+3. If you already have a skill with the same name, add `--replace` too.
+   The name comes from the skill's own `name:` line, not the file name.
 
 ### Before you import
 
@@ -276,7 +294,7 @@ internal/gitcmd/gitcmd.go   git, hardened: the clone, Head (the commit), shared 
 internal/cli/review.go      showing a review and asking: skill imports, cloned repositories' guidance
 internal/cli/skills.go      the skills commands, attach and detach (roles and tasks), --skills
 internal/task/run.go        Runner.readSkills: a role's and the task's skills, read at each start;
-                            copySkillFiles: their files, into each agent's scratch
+                            copySkillFiles: their files, for each agent, beside scratch
 internal/tools/tools.go     read_skill_file
 internal/agent/agent.go     SystemPrompt: the Your skills section, with each skill's files
 ```

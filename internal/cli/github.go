@@ -43,11 +43,12 @@ func (a *app) repoDir(repo string) (dir string, exists bool, err error) {
 }
 
 // repoWorkspace clones owner/name into the default workspace root, or
-// reuses an existing clone there, and returns it.
-// A clone of someone else's repository is reviewed before its first task,
-// and again when its guidance changes (see reviewRepo). reviewed says the
-// person already answered yes (--yes, or the form's box).
-func (a *app) repoWorkspace(ctx context.Context, repo string, allowed []string, quiet, reviewed bool) (string, error) {
+// reuses an existing clone there, puts it on branch (if given) and
+// returns it. A clone of someone else's repository is then reviewed, as
+// it is on that branch, before its first task and again when its guidance
+// changes (see reviewRepo). yes says the person answered yes already
+// (--yes); read is the fingerprint the form's box says they read.
+func (a *app) repoWorkspace(ctx context.Context, repo, branch string, allowed []string, quiet, yes bool, read string) (string, error) {
 	owner, name, err := github.ParseRepo(repo)
 	if err != nil {
 		return "", err
@@ -78,7 +79,11 @@ func (a *app) repoWorkspace(ctx context.Context, repo string, allowed []string, 
 	if err != nil {
 		return "", err
 	}
-	return resolved, a.reviewRepo(ctx, repo, owner, resolved, quiet, reviewed)
+	// The branch's guidance is what agents get, so it is what's read.
+	if err := a.useBranch(ctx, resolved, branch, quiet); err != nil {
+		return "", err
+	}
+	return resolved, a.reviewRepo(ctx, repo, branch, owner, resolved, quiet, yes, read)
 }
 
 // reviewedRepos is where reviewRepo remembers what the person read:
@@ -100,7 +105,7 @@ type repoReview struct {
 // changed since. Text in a repository is as much an instruction to agents
 // as a skill is. The form (quiet) gets a ReviewRequired instead of a
 // question.
-func (a *app) reviewRepo(ctx context.Context, repo, owner, dir string, quiet, reviewed bool) error {
+func (a *app) reviewRepo(ctx context.Context, repo, branch, owner, dir string, quiet, yes bool, read string) error {
 	ws, err := workspace.Open(dir, nil, 1<<20)
 	if err != nil {
 		return err
@@ -133,8 +138,10 @@ func (a *app) reviewRepo(ctx context.Context, repo, owner, dir string, quiet, re
 		return nil
 	}
 	why := fmt.Errorf("every agent's brief quotes %s from %s and tells it to follow them: read them in %s", strings.Join(changed, ", "), repo, workspace.Tilde(dir))
-	if quiet && !reviewed {
-		return &dash.ReviewRequired{Repo: repo, Files: changed, Err: why}
+	// The form's tick holds only for what the person was shown: the
+	// guidance may have changed on disk since.
+	if quiet && read != now.Digest {
+		return &dash.ReviewRequired{Repo: repo, Branch: branch, Files: changed, Digest: now.Digest, Err: why}
 	}
 	if !quiet {
 		var lines []string
@@ -153,7 +160,7 @@ func (a *app) reviewRepo(ctx context.Context, repo, owner, dir string, quiet, re
 		}
 		lines = append([]string{a.term.Gray("every agent's brief quotes these, to follow: read them in full in " + workspace.Tilde(dir))}, lines...)
 		if err := a.review("GUIDANCE FROM "+strings.ToUpper(repo), lines, true, "start the task with it?",
-			fmt.Errorf("%w: then pass --yes", why), reviewed); err != nil {
+			fmt.Errorf("%w: then pass --yes", why), yes); err != nil {
 			return err
 		}
 	}
@@ -291,9 +298,16 @@ func openPRCmd(a *app) *cobra.Command {
 		Use:     "open-pr <task>",
 		GroupID: "tasks",
 		Short:   "Propose a task's changes as a draft GitHub pull request",
-		Long: `Commit the files the task's agents changed (only those), push them to
-origin and open a draft pull request, with the prompt and outcome as its
-description:
+		Long: `Commit the files the task's agents changed (only those: what else you
+have staged stays staged, and their names are taken literally, never as
+patterns), push them to origin and open a draft pull request, with the
+prompt and outcome as its description. The repository's git hooks don't
+run: agents could have written them.
+
+  - a task started with --branch: the commit goes on that branch, proposed
+    for the repository's default branch;
+  - otherwise: on a new branch, ackn4th/<task-id>, proposed for the branch
+    the workspace is on.
 
   - a task started with --branch: the commit goes on that branch, proposed
     for the repository's default branch;

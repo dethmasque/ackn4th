@@ -41,7 +41,7 @@ func Get(ctx context.Context, src string, max int, what string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client().Do(req)
 	if err != nil {
 		return nil, err
 	}

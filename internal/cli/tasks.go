@@ -430,8 +430,10 @@ func (a *app) launch(ctx context.Context, f *runFlags, args []string, reqs []age
 	if err != nil {
 		return err
 	}
-	if err := a.useBranch(ctx, dir, f.branch, false); err != nil {
-		return err
+	if f.repo == "" { // a clone was put on its branch before its review
+		if err := a.useBranch(ctx, dir, f.branch, false); err != nil {
+			return err
+		}
 	}
 	if f.draftPR {
 		if err := github.CheckPR(ctx, dir); err != nil {
@@ -560,7 +562,7 @@ func (a *app) taskWorkspace(ctx context.Context, f *runFlags, id string) (string
 	case f.scratch && f.branch != "":
 		return "", errors.New("--branch needs a git workspace: use it with --repo or --workspace, not --scratch")
 	case f.repo != "":
-		return a.repoWorkspace(ctx, f.repo, allowed, false, f.yes)
+		return a.repoWorkspace(ctx, f.repo, f.branch, allowed, false, f.yes, "")
 	case f.scratch:
 		return workspace.Resolve(filepath.Join(allowed[0], id), allowed, true)
 	}

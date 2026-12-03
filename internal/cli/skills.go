@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -128,7 +130,7 @@ func (a *app) showSkill(lib skill.Library, sk *skill.Skill, users []string) {
 	kv := [][2]string{
 		{"name", t.Lime(sk.Name)},
 		{"roles", roles},
-		{"file", t.Gray(sk.Source)},
+		{"file", t.Gray(ui.Printable(sk.Source))},
 	}
 	if sk.Imported != "" {
 		imported := a.fingerprint(sk.Imported, sk.Commit)
@@ -141,7 +143,7 @@ func (a *app) showSkill(lib skill.Library, sk *skill.Skill, users []string) {
 	if sk.Description != "" {
 		lines = append(lines, "")
 		for _, l := range ui.Wrap(sk.Description, t.Width-8) {
-			lines = append(lines, t.Bold(l))
+			lines = append(lines, t.Bold(ui.Printable(l)))
 		}
 	}
 	if n := len(sk.Files); n > 0 {
@@ -152,12 +154,12 @@ func (a *app) showSkill(lib skill.Library, sk *skill.Skill, users []string) {
 				lines = append(lines, t.Gray(fmt.Sprintf("  … and %d more", n-shown)))
 				break
 			}
-			lines = append(lines, "  "+f)
+			lines = append(lines, "  "+ui.Printable(f))
 		}
 	}
 	lines = append(lines, "", t.Bold("instructions"))
 	for _, l := range ui.Wrap(sk.Prompt, t.Width-8) {
-		lines = append(lines, t.Gray(l))
+		lines = append(lines, t.Gray(ui.Printable(l)))
 	}
 	t.Box("SKILL "+strings.ToUpper(sk.Name), lines)
 }
@@ -187,7 +189,7 @@ func (a *app) skillArg(args []string, lib skill.Library, verb string) (string, e
 }
 
 func skillImportCmd(a *app) *cobra.Command {
-	var force bool
+	var opt importOpts
 	cmd := &cobra.Command{
 		Use:   "import <file|folder|url>...",
 		Short: "Copy skills into your library from files, folders, archives or https URLs",
@@ -216,12 +218,23 @@ came from, its fingerprint (a SHA-256 of its instructions and files) and
 the git commit, when the source has one; ` + "`ackn4th skills <name>`" + ` shows them,
 and whether you've edited the copy since.
 
-Before a skill that brings files comes in, or one replaces yours, it's
-shown: every file, flagging those agents may run (executables, scripts/,
-scripts by their extension or a #! line), and against your copy, a diff
-of the instructions and of every script that changes. Then you're asked;
---force answers yes, and without a terminal it's needed. The same content
-again changes nothing.
+Every skill is shown before it comes in: its instructions and every text
+file, in full, flagging those agents may run (executables, scripts and
+build files, a #! line); against your copy, a diff of the instructions
+and of every file that changes, executable bits included. Credential
+files (.env, keys) in a folder are left out. Then you're asked.
+
+In scripts or CI, where nothing can be asked:
+
+  1. Run the import once and read the review it prints. It ends with a
+     fingerprint (sha256:…).
+  2. Run it again with --expect <that fingerprint>. If the source has
+     changed since you read it, the import fails instead of taking the
+     new content.
+  3. If you already have a skill with the same name, add --replace too.
+     (The name comes from the skill's own name: line, not the file name.)
+
+Importing something you already have, unchanged, does nothing.
 
 A skill file is Markdown instructions, optionally after front matter, the
 Agent Skills SKILL.md shape:
@@ -242,7 +255,7 @@ nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
   ackn4th skills import ./skills/vuln-scan/
   ackn4th skills import https://github.com/acme/skills/tree/main/skills/vuln-scan
   ackn4th skills import https://example.com/skills.tar.gz#skills/vuln-scan
-  ackn4th skills import skills/*.md --force`,
+  ackn4th skills import ./vuln-scan.tar.gz --expect sha256:3f1a… --replace`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			lib, err := skillLibrary()
@@ -251,7 +264,7 @@ nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 			}
 			failed := 0
 			for _, src := range args {
-				if err := a.importSkill(cmd, lib, src, force); err != nil {
+				if err := a.importSkill(cmd, lib, src, opt); err != nil {
 					a.term.Println(a.term.Red("✗ "), inline(a.term, err.Error()))
 					failed++
 				}
@@ -266,8 +279,15 @@ nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "import without asking: replace a skill with the same name, and take files agents may run (the review is still shown)")
+	cmd.Flags().StringVar(&opt.expect, "expect", "", "import without asking if the skill's fingerprint is this (sha256:…, as its review showed, or its first 16+ hex digits); fail otherwise")
+	cmd.Flags().BoolVar(&opt.replace, "replace", false, "with --expect, or without a terminal: replace a skill of the same name")
 	return cmd
+}
+
+// importOpts are skills import's answers given ahead.
+type importOpts struct {
+	expect  string // the fingerprint the person reviewed
+	replace bool   // replacing a skill of the same name is fine
 }
 
 // looksLikeSource reports whether arg is a path or URL rather than a
@@ -275,9 +295,10 @@ nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 func looksLikeSource(arg string) bool { return strings.ContainsAny(arg, `/\.:`) }
 
 // importSkill copies one skill from src (a file, a folder, an archive or
-// a URL) into lib, asking before it replaces one, and reports it once it's
-// in.
-func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, force bool) error {
+// a URL) into lib after showing it and asking, and reports it once it's
+// in. What's saved is what was shown: nothing is fetched twice, and the
+// library refuses anything whose fingerprint differs.
+func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, opt importOpts) error {
 	from := src // the copy's note: a local path, in full
 	if !strings.Contains(src, "://") {
 		if abs, err := filepath.Abs(src); err == nil {
@@ -308,18 +329,36 @@ func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, for
 		a.term.Println(a.term.Gray("  "+rv.Skill.Name+" is unchanged: your copy already has this ("), a.fingerprint(rv.Digest, ""), a.term.Gray(")"))
 		return nil
 	}
-	// A skill that replaces yours, or brings files, is shown before it
-	// comes in: every file, the ones agents may run flagged.
-	if rv.Exists || len(rv.Files) > 0 {
-		q, why := "import it?", fmt.Sprintf("it brings %d %s besides SKILL.md", len(rv.Files), plural(len(rv.Files), "file", "files"))
-		if rv.Exists {
-			q, why = "replace yours?", "a skill named "+rv.Skill.Name+" is in your library"
+	name := rv.Skill.Name
+	expected := false
+	if opt.expect != "" {
+		if !fingerprintMatches(rv.Digest, opt.expect) {
+			a.term.Box("IMPORT "+strings.ToUpper(name), a.skillReview(rv, lib, in))
+			return fmt.Errorf("its fingerprint is %s, not %s: it isn't what you reviewed, so it isn't imported", rv.Digest, opt.expect)
 		}
-		refuse := fmt.Errorf("%s: read it, then pass --force to import it", why)
-		if err := a.review("IMPORT "+strings.ToUpper(rv.Skill.Name), a.skillReview(rv, lib), true, q, refuse, force); err != nil {
+		expected = true
+	}
+	// The review always shows; a fingerprint given ahead answers it.
+	a.term.Box("IMPORT "+strings.ToUpper(name), a.skillReview(rv, lib, in))
+	flags := "--expect " + rv.Digest
+	if rv.Exists {
+		flags += " --replace"
+	}
+	switch {
+	case rv.Exists && expected && !opt.replace:
+		return fmt.Errorf("a skill named %s is in your library: pass --replace too to replace it", name)
+	case expected:
+	default:
+		q := "import it?"
+		if rv.Exists {
+			q = "replace your " + name + "?"
+		}
+		refuse := fmt.Errorf("read it, then import it with %s", flags)
+		if err := a.confirm(refuse, q); err != nil {
 			return err
 		}
 	}
+	in.Expect = rv.Digest
 	sk, path, err := lib.Import(in, true, time.Now())
 	if err != nil {
 		return err
@@ -329,13 +368,22 @@ func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, for
 		note = fmt.Sprintf(", %d more %s in %s", n, plural(n, "file", "files"), lib.FilesDir(sk.Name))
 	}
 	if sk.Renamed != "" {
-		note += ", renamed from " + sk.Renamed + ": skill names are kebab-case"
+		note += ", renamed from " + ui.Printable(sk.Renamed) + ": skill names are kebab-case"
 	}
 	a.term.Println(a.term.Green("✓ "), "imported ", a.term.Lime(sk.Name), a.term.Gray(" ("+path+note+")"))
 	if folder := skillFolder(src); folder != "" && len(in.Files) == 0 {
-		a.term.Println(a.term.Gray("  only its SKILL.md: to bring the files beside it too, import its folder: "), a.term.Lime("ackn4th skills import "+folder+" --force"))
+		a.term.Println(a.term.Gray("  only its SKILL.md: to bring the files beside it too, import its folder: "), a.term.Lime("ackn4th skills import "+ui.ShellArg(folder)))
 	}
 	return nil
+}
+
+// fingerprintMatches says whether want, a fingerprint as given to
+// --expect (sha256:… or bare hex, whole or its first 16+ digits), names
+// digest.
+func fingerprintMatches(digest, want string) bool {
+	want = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(want), "sha256:"))
+	hex := strings.TrimPrefix(digest, "sha256:")
+	return len(want) >= 16 && strings.HasPrefix(hex, want)
 }
 
 // skillFolder is the folder a SKILL.md was imported from, when it may hold
@@ -366,12 +414,20 @@ func skillFolder(src string) string {
 	return ""
 }
 
-// skillReview shows what importing a skill brings: its fingerprint, the
-// files agents may run and, against the library's copy, what changes.
-func (a *app) skillReview(rv *skill.Review, lib skill.Library) []string {
+// skillReview shows what importing a skill brings, all of it: where it's
+// from, its fingerprint (in full, for --expect), its instructions and
+// every text file, or against the library's copy, what changes. Text from
+// the source is shown with control characters made visible.
+func (a *app) skillReview(rv *skill.Review, lib skill.Library, in skill.Source) []string {
 	t := a.term
 	sk := rv.Skill
-	kv := [][2]string{{"from", sk.Source}, {"fingerprint", a.fingerprint(rv.Digest, rv.Commit)}}
+	kv := [][2]string{{"from", ui.Printable(sk.Source)}, {"fingerprint", rv.Digest}}
+	if rv.Commit != "" {
+		kv = append(kv, [2]string{"commit", rv.Commit})
+	}
+	if fallback := cmp.Or(in.Name, skill.NameFromSource(in.From)); fallback != sk.Name && sk.Renamed == "" {
+		kv = append(kv, [2]string{"name", t.Amber(sk.Name + ": its front matter's choice, not its file's (" + ui.Printable(fallback) + ")")})
+	}
 	if old := rv.Old; old != nil {
 		yours := a.fingerprint(rv.OldDigest, old.Commit)
 		if old.Imported != "" && old.Imported != rv.OldDigest {
@@ -380,10 +436,18 @@ func (a *app) skillReview(rv *skill.Review, lib skill.Library) []string {
 		kv = append(kv, [2]string{"yours", yours})
 	}
 	lines := t.KV(kv...)
+	if len(rv.Left) > 0 {
+		lines = append(lines, "", t.Amber("left out: ")+ui.Printable(strings.Join(rv.Left, ", "))+t.Gray(" (credential files aren't imported)"))
+	}
 	if !rv.Exists || rv.Old == nil {
 		if rv.Exists {
 			lines = append(lines, "", t.Amber("replaces a skill file that can't be read: ")+lib.Path(sk.Name))
 		}
+		if sk.Description != "" {
+			lines = append(lines, "", t.Bold("description"), "    "+ui.Printable(sk.Description))
+		}
+		lines = append(lines, "", t.Bold("instructions")+t.Gray(" what every agent it's attached to follows"))
+		lines = append(lines, a.diffLines(nil, []byte(sk.Prompt+"\n"))...)
 		return append(lines, a.skillFiles(rv)...)
 	}
 	old := rv.Old
@@ -410,16 +474,24 @@ func (a *app) skillReview(rv *skill.Review, lib skill.Library) []string {
 		if c.Runnable {
 			tag = t.Amber(" · agents may run it")
 		}
+		switch c.Exec {
+		case 1:
+			tag += t.Amber(" · now executable")
+		case -1:
+			tag += t.Gray(" · no longer executable")
+		}
+		p := ui.Printable(c.Path)
 		switch c.Op {
 		case 'A':
-			lines = append(lines, t.Green("  + ")+c.Path+tag)
+			lines = append(lines, t.Green("  + ")+p+t.Gray("  "+ui.Bytes(len(c.New)))+tag)
 		case 'D':
-			lines = append(lines, t.Red("  − ")+c.Path+tag)
+			lines = append(lines, t.Red("  − ")+p+tag)
 		default:
-			lines = append(lines, t.Amber("  ~ ")+c.Path+t.Gray(diffStat(c.Old, c.New))+tag)
+			lines = append(lines, t.Amber("  ~ ")+p+t.Gray(diffStat(c.Old, c.New))+tag)
 		}
-		// What agents may run is shown, not just named.
-		if c.Runnable && c.Op != 'D' {
+		// Every file that changes is shown, not just named: references
+		// are instructions too.
+		if c.Op != 'D' && string(c.Old) != string(c.New) {
 			lines = append(lines, a.diffLines(c.Old, c.New)...)
 		}
 	}
@@ -429,8 +501,9 @@ func (a *app) skillReview(rv *skill.Review, lib skill.Library) []string {
 	return lines
 }
 
-// skillFiles lists every file a skill brings, with its size, flagging
-// the ones agents may run: what isn't shown can't be reviewed.
+// skillFiles shows every file a skill brings, with its size, flagging
+// the ones agents may run, and every text one in full: what isn't shown
+// can't be reviewed.
 func (a *app) skillFiles(rv *skill.Review) []string {
 	t := a.term
 	if len(rv.Files) == 0 {
@@ -442,11 +515,22 @@ func (a *app) skillFiles(rv *skill.Review) []string {
 	}
 	lines := []string{"", t.Bold("files") + t.Gray(head)}
 	for _, f := range rv.Files {
-		l := "  " + f.Path + t.Gray("  "+ui.Bytes(len(f.Data)))
+		p, size := ui.Printable(f.Path), t.Gray("  "+ui.Bytes(len(f.Data)))
+		l := "  " + p + size
 		if slices.Contains(rv.Runnable, f.Path) {
-			l = "  " + t.Amber(f.Path) + t.Gray("  "+ui.Bytes(len(f.Data))) + t.Amber(" · agents may run it")
+			l = "  " + t.Amber(p) + size + t.Amber(" · agents may run it")
+		}
+		if f.Exec {
+			l += t.Amber(" · executable")
 		}
 		lines = append(lines, l)
+	}
+	for _, f := range rv.Files {
+		if !utf8.Valid(f.Data) || len(f.Data) == 0 {
+			continue // binary: listed above
+		}
+		lines = append(lines, "", t.Bold(ui.Printable(f.Path)))
+		lines = append(lines, a.diffLines(nil, f.Data)...)
 	}
 	return lines
 }
@@ -488,9 +572,9 @@ Given a file or https URL instead of a name, add imports it, as
 				// A path or URL, not a name: import it, named from its front
 				// matter or its file (a SKILL.md's folder).
 				if description != "" || prompt != "" || promptFile != "" {
-					return fmt.Errorf("%q is a file or URL, not a skill name: import it with `ackn4th skills import %s`, then edit it", name, name)
+					return fmt.Errorf("%q is a file or URL, not a skill name: import it with `ackn4th skills import %s`, then edit it", name, ui.ShellArg(name))
 				}
-				return a.importSkill(cmd, lib, name, force)
+				return a.importSkill(cmd, lib, name, importOpts{replace: force})
 			}
 			sk := skill.Template(name)
 			if err := skill.Validate(sk); err != nil {
@@ -570,7 +654,7 @@ the change from the next time a task starts or resumes.`,
 		Args: upTo(1, "<name>"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !a.interactive() {
-				return errors.New("skills edit needs a terminal: in scripts, use `skills add <name> --force` or `skills import --force`")
+				return errors.New("skills edit needs a terminal: in scripts, use `skills add <name> --force` or `skills import --expect`")
 			}
 			lib, err := skillLibrary()
 			if err != nil {

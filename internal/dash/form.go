@@ -36,9 +36,11 @@ type NewTask struct {
 	// its role's.
 	Skills []string
 	Agents []NewAgent
-	// Reviewed says the person read Repo's agent guidance, as a
-	// ReviewRequired asked (they ticked the box).
-	Reviewed bool
+	// Reviewed is the fingerprint of the agent guidance the person read,
+	// as a ReviewRequired gave it, for Repo on Branch (they ticked the
+	// box); "" if they weren't asked. The host asks again if what's on
+	// disk differs.
+	Reviewed string
 }
 
 // NewAgent is one agent row of the form.
@@ -64,9 +66,11 @@ func (e *LoginRequired) Unwrap() error { return e.Err }
 // person hasn't read in this form yet: every agent's brief quotes it, to
 // follow. The form asks them to tick that they have, and launch again.
 type ReviewRequired struct {
-	Repo  string   // as the form gave it
-	Files []string // the guidance files, new or changed
-	Err   error
+	Repo   string   // as the form gave it
+	Branch string   // as the form gave it
+	Files  []string // the guidance files, new or changed
+	Digest string   // their fingerprint, as shown in the clone
+	Err    error
 }
 
 func (e *ReviewRequired) Error() string { return e.Err.Error() }
@@ -361,10 +365,20 @@ func (f *form) untrusted() bool {
 	return f.opt.Trusted != nil && !f.opt.Trusted(strings.TrimSpace(f.workspace.String()))
 }
 
+// reviewedDigest is the fingerprint the person ticked to say they read,
+// or "".
+func (f *form) reviewedDigest() string {
+	if f.reviewAsked() && f.reviewed {
+		return f.review.Digest
+	}
+	return ""
+}
+
 // reviewAsked reports whether the host asked for the repo in the form to
 // be reviewed.
 func (f *form) reviewAsked() bool {
-	return f.review != nil && strings.TrimSpace(f.repo.String()) == f.review.Repo
+	return f.review != nil && strings.TrimSpace(f.repo.String()) == f.review.Repo &&
+		strings.TrimSpace(f.branch.String()) == f.review.Branch
 }
 
 // fields lists the controls in tab order, row by row.
@@ -864,7 +878,7 @@ func (f *form) request() (NewTask, error) {
 		Repo:      strings.TrimSpace(f.repo.String()),
 		Branch:    strings.TrimSpace(f.branch.String()),
 		Skills:    skill.SplitNames(f.skills.String()),
-		Reviewed:  f.reviewAsked() && f.reviewed,
+		Reviewed:  f.reviewedDigest(),
 	}
 	if err := f.unknownSkills(t.Skills, nil); err != nil {
 		f.focusOn(field{kind: "skills"})

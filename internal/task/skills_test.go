@@ -127,8 +127,8 @@ func TestTaskSkills(t *testing.T) {
 	}
 }
 
-// A skill's files are copied into its agents' scratch directories at each
-// start, named in their prompts, and readable with read_skill_file, which
+// A skill's files are copied for each of its agents at each start, beside
+// scratch rather than in it, named in their prompts, and readable with read_skill_file, which
 // every agent's tool list then has.
 func TestSkillFiles(t *testing.T) {
 	scripts := map[string]*script{
@@ -154,7 +154,7 @@ func TestSkillFiles(t *testing.T) {
 	}
 	r.Roles = reg
 	// A stale copy from an earlier run is replaced.
-	stale := filepath.Join(r.Store.ScratchPath(tk.ID, 0), "skills", "gone", "x")
+	stale := filepath.Join(r.Store.SkillsPath(tk.ID, 0), "gone", "x")
 	os.MkdirAll(filepath.Dir(stale), 0o700)
 	os.WriteFile(stale, []byte("x"), 0o600)
 
@@ -163,7 +163,7 @@ func TestSkillFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rn.close()
-	dir := filepath.Join(r.Store.ScratchPath(tk.ID, 0), "skills")
+	dir := r.Store.SkillsPath(tk.ID, 0)
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}

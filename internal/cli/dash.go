@@ -474,7 +474,7 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 	}
 	var resolved string
 	if req.Repo != "" {
-		resolved, err = a.repoWorkspace(ctx, req.Repo, allowed, true, req.Reviewed)
+		resolved, err = a.repoWorkspace(ctx, req.Repo, req.Branch, allowed, true, false, req.Reviewed)
 	} else {
 		resolved, err = workspace.Resolve(dir, allowed, true)
 	}
@@ -488,8 +488,10 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if err := a.useBranch(ctx, resolved, req.Branch, true); err != nil {
-		return "", err
+	if req.Repo == "" { // a clone was put on its branch before its review
+		if err := a.useBranch(ctx, resolved, req.Branch, true); err != nil {
+			return "", err
+		}
 	}
 	if req.DraftPR {
 		if err := github.CheckPR(ctx, resolved); err != nil {

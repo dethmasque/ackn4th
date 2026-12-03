@@ -13,6 +13,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -27,6 +28,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dethmasque/ackn4th/internal/gitcmd"
 )
@@ -199,7 +202,44 @@ func Tree(ctx context.Context, src string, lim Limits) (Folder, error) {
 		return Folder{}, fmt.Errorf("%s: no files", src)
 	}
 	slices.SortFunc(t.files, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
+	if err := CheckNames(t.files); err != nil {
+		return Folder{}, fmt.Errorf("%s: %w", src, err)
+	}
 	return Folder{Files: t.files, Commit: t.commit}, nil
+}
+
+// CheckNames refuses files whose names make what's read and what lands
+// differ: two that would be one file on a case-insensitive disk (or one
+// path twice, as an archive can hold it), and names that can't be shown
+// as they are.
+func CheckNames(files []File) error {
+	seen := map[string]string{}
+	for _, f := range files {
+		if err := printablePath(f.Path); err != nil {
+			return err
+		}
+		k := strings.ToLower(f.Path)
+		if o, dup := seen[k]; dup {
+			return fmt.Errorf("holds %q twice (as %q too): which one is meant is ambiguous", f.Path, o)
+		}
+		seen[k] = f.Path
+	}
+	return nil
+}
+
+// printablePath refuses a path with control characters (which could
+// rewrite a terminal showing it, or a prompt listing it) or characters
+// that change how it reads without showing (bidi overrides, zero-width).
+func printablePath(p string) error {
+	if !utf8.ValidString(p) {
+		return fmt.Errorf("%q: not a UTF-8 name", p)
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Bidi_Control, r) {
+			return fmt.Errorf("%q: names with control or invisible characters aren't imported", p)
+		}
+	}
+	return nil
 }
 
 type tree struct {
@@ -209,6 +249,9 @@ type tree struct {
 	files  []File
 	bytes  int64
 	commit string
+	// trusted says an archive's commit comment is the host's (GitHub's
+	// tarballs), not one anyone who made the archive could write.
+	trusted bool
 }
 
 // guard stops reading an archive when the import has taken too long or
@@ -368,11 +411,16 @@ func (t *tree) archive(r io.Reader, ext, sub string, name func(string) (string, 
 		if len(data) > maxDownload {
 			return fmt.Errorf("%s: larger than %d MiB", t.src, maxDownload>>20)
 		}
+		if n, err := zipEntries(data); err != nil {
+			return fmt.Errorf("%s: not a zip archive: %w", t.src, err)
+		} else if n > maxEntries {
+			return fmt.Errorf("%s: holds %d entries, more than %d", t.src, n, maxEntries)
+		}
 		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return fmt.Errorf("%s: not a zip archive: %w", t.src, err)
 		}
-		if c := strings.TrimSpace(zr.Comment); gitcmd.IsCommit(c) {
+		if c := strings.TrimSpace(zr.Comment); t.trusted && gitcmd.IsCommit(c) {
 			t.commit = c // git archive's
 		}
 		unpacked := &guard{t: t}
@@ -415,8 +463,8 @@ func (t *tree) archive(r io.Reader, ext, sub string, name func(string) (string, 
 			return fmt.Errorf("%s: not a tar archive: %w", t.src, err)
 		}
 		if h.Typeflag == tar.TypeXGlobalHeader {
-			if c := h.PAXRecords["comment"]; gitcmd.IsCommit(c) {
-				t.commit = c // git archive's
+			if c := h.PAXRecords["comment"]; t.trusted && gitcmd.IsCommit(c) {
+				t.commit = c // git archive's, as GitHub made it
 			}
 			continue
 		}
@@ -439,7 +487,7 @@ func (t *tree) download(ctx context.Context, u string, read func(io.Reader) erro
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client().Do(req)
 	if err != nil {
 		return err
 	}
@@ -475,6 +523,7 @@ func (t *tree) github(ctx context.Context, src, sub string) error {
 		owner, repo = m[1], m[2]
 		refs = [][2]string{{"HEAD", ""}}
 	}
+	t.trusted = true
 	for _, rf := range refs {
 		folder := strings.Trim(path.Join(rf[1], sub), "/")
 		u := codeload + owner + "/" + repo + "/tar.gz/" + rf[0]
@@ -509,11 +558,63 @@ func (t *tree) git(ctx context.Context, u, sub string) error {
 	}
 	defer os.RemoveAll(tmp)
 	dst := filepath.Join(tmp, "repo")
-	if t.commit, err = gitcmd.Clone(ctx, u, dst); err != nil {
+	if t.commit, err = gitcmd.Clone(ctx, u, dst, maxDownload); err != nil {
 		if errors.Is(err, gitcmd.ErrNoGit) {
 			return fmt.Errorf("%s: importing a git URL needs git installed", t.src)
 		}
 		return fmt.Errorf("%s: %w", t.src, err)
 	}
 	return t.dir(dst, sub)
+}
+
+// maxEntries bounds the entries a zip's index may list: it is read whole,
+// before any limit on files applies.
+const maxEntries = 200_000
+
+// zipEntries reads how many entries a zip's end record says it holds,
+// before the index itself is parsed.
+func zipEntries(data []byte) (uint64, error) {
+	const eocd, locator, eocd64 = "PK\x05\x06", "PK\x06\x07", "PK\x06\x06"
+	// The record ends the file, but for its comment, which may itself
+	// hold the signature: take the one whose comment length fits.
+	from, i := max(0, len(data)-(22+0xffff)), -1
+	for j := len(data) - 22; j >= from; j-- {
+		if string(data[j:j+4]) == eocd && j+22+int(binary.LittleEndian.Uint16(data[j+20:])) == len(data) {
+			i = j
+			break
+		}
+	}
+	if i < 0 {
+		return 0, errors.New("no end record")
+	}
+	n := uint64(binary.LittleEndian.Uint16(data[i+10:]))
+	if n != 0xffff {
+		return n, nil
+	}
+	// zip64: the locator just before points at the zip64 end record.
+	l := i - 20
+	if l < 0 || string(data[l:l+4]) != locator {
+		return 0, errors.New("no zip64 locator")
+	}
+	off := binary.LittleEndian.Uint64(data[l+8:])
+	if off > uint64(len(data)-56) || string(data[off:off+4]) != eocd64 {
+		return 0, errors.New("no zip64 end record")
+	}
+	return binary.LittleEndian.Uint64(data[off+32:]), nil
+}
+
+// client is the HTTP client downloads use: a redirect must stay on
+// https.
+func client() *http.Client {
+	c := *http.DefaultClient
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing a redirect to %s: https only", req.URL.Redacted())
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &c
 }

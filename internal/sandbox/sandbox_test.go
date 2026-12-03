@@ -208,7 +208,12 @@ func TestNetworkOn(t *testing.T) {
 // A Fixed directory inside scratch can be read, not written.
 func TestFixedDir(t *testing.T) {
 	cfg, _ := setup(t)
-	fixed := filepath.Join(cfg.Scratch, "cli")
+	t.Run("in scratch", func(t *testing.T) { testFixed(t, cfg, filepath.Join(cfg.Scratch, "cli")) })
+	// Skills' files sit in ackn4th's data directory, which is hidden.
+	t.Run("hidden", func(t *testing.T) { testFixed(t, cfg, filepath.Join(cfg.Hide[0], "skills", "1")) })
+}
+
+func testFixed(t *testing.T, cfg Config, fixed string) {
 	os.MkdirAll(fixed, 0o700)
 	os.WriteFile(filepath.Join(fixed, "conf.json"), []byte("{}"), 0o600)
 	cfg.Fixed = []string{fixed}
@@ -230,5 +235,42 @@ func TestFixedDir(t *testing.T) {
 		if res := run(t, cfg, script); res.ExitCode != 0 || !strings.Contains(res.Output, "from-skill") {
 			t.Errorf("a script in the fixed dir should run: %d %s", res.ExitCode, res.Output)
 		}
+	}
+}
+
+// Leftover processes, a replaced scratch and planted .git directories:
+// what one command does can't carry over to the next.
+func TestCarryOver(t *testing.T) {
+	cfg, root := setup(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell")
+	}
+	// A background process is gone once its command returns.
+	marker := filepath.Join(cfg.Workspace, "late.txt")
+	run(t, cfg, "(sleep 1; echo late > late.txt) >/dev/null 2>&1 &")
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a process outlived its command")
+	}
+	// Nor can a command swap its scratch for a link elsewhere.
+	other := filepath.Join(root, "elsewhere")
+	os.MkdirAll(other, 0o700)
+	res := run(t, cfg, "mv "+cfg.Scratch+" "+cfg.Scratch+".old && ln -s "+other+" "+cfg.Scratch)
+	if fi, err := os.Lstat(cfg.Scratch); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if _, err := Run(context.Background(), cfg, "true", 5*time.Second); err == nil {
+			t.Errorf("a scratch that became a link should be refused (%s)", res.Output)
+		}
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	// A .git anywhere in the workspace, in any case, stays unwritable.
+	for _, p := range []string{"sub/.git/config", "sub/.GIT/config", "x/y/.git"} {
+		if res := run(t, cfg, "mkdir -p $(dirname "+p+") && echo x > "+p); res.ExitCode == 0 {
+			t.Errorf("wrote %s", p)
+		}
+	}
+	if res := run(t, cfg, "mkdir -p .github && echo x > .github/ok"); res.ExitCode != 0 {
+		t.Errorf(".github should stay writable: %s", res.Output)
 	}
 }

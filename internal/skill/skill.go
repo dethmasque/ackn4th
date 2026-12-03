@@ -41,6 +41,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dethmasque/ackn4th/internal/fetch"
+	"github.com/dethmasque/ackn4th/internal/ui"
+	"github.com/dethmasque/ackn4th/internal/workspace"
 )
 
 // Skill is one set of instructions from the library.
@@ -469,7 +471,16 @@ type Source struct {
 	Name string
 	// Commit is the git commit it was read at, if known.
 	Commit string
+	// Left are files the folder held that weren't taken: credential files
+	// (.env, keys), which a skill has no business bringing.
+	Left []string
+	// Expect, when set, is the fingerprint the person reviewed: Import
+	// refuses anything else.
+	Expect string
 }
+
+// ErrNotReviewed means what Import would save isn't what was reviewed.
+var ErrNotReviewed = errors.New("not what was reviewed")
 
 // Import saves a skill read from src.From as given, after checking it,
 // with the files it brought from its folder. A file without front matter
@@ -511,6 +522,15 @@ func (l Library) Import(src Source, overwrite bool, now time.Time) (*Skill, stri
 		front = bytes.TrimSuffix(front, []byte("x\n"))
 		data = append(append([]byte("---\n"+note), front[4:]...), data...)
 	}
+	if src.Expect != "" && src.Expect != sk.Imported {
+		return nil, "", fmt.Errorf("%s: its fingerprint is %s, not %s: it changed since it was reviewed: %w", src.From, sk.Imported, src.Expect, ErrNotReviewed)
+	}
+	// The copy must read as the source did: front matter that parses one
+	// way with the note added and another without (an empty block, then
+	// YAML) would turn what wasn't shown into instructions.
+	if saved, err := parse(data, src.From, src.Name); err != nil || saved.Name != sk.Name || Digest(saved, src.Files) != sk.Imported {
+		return nil, "", fmt.Errorf("%s: its front matter is ambiguous: the saved copy would read differently from the source, so it isn't imported: %w", src.From, ErrNotReviewed)
+	}
 	// The files first, beside the library: a skill never names files that
 	// aren't there.
 	staged, err := l.stageFiles(sk.Name, src.Files)
@@ -540,6 +560,9 @@ func (l Library) Import(src Source, overwrite bool, now time.Time) (*Skill, stri
 // to name one.
 func FromFolder(folder fetch.Folder, from string) (Source, error) {
 	files := folder.Files
+	if err := fetch.CheckNames(files); err != nil {
+		return Source{}, fmt.Errorf("%s: %w", from, err)
+	}
 	var roots []string
 	for _, f := range files {
 		if strings.EqualFold(path.Base(f.Path), "SKILL.md") {
@@ -571,6 +594,8 @@ func FromFolder(folder fetch.Folder, from string) (Source, error) {
 		case !ok:
 		case strings.EqualFold(p, "SKILL.md"):
 			src.Data = f.Data
+		case workspace.IsSecret(p):
+			src.Left = append(src.Left, p)
 		default:
 			f.Path = p
 			src.Files = append(src.Files, f)
@@ -604,7 +629,7 @@ func several(from string, roots []string) error {
 	} else if strings.Contains(from, "#") {
 		one = strings.TrimSuffix(from, "/") + "/" + top[0]
 	}
-	return fmt.Errorf("%s holds %d skills (%s): import one at a time, e.g. %s", from, len(top), strings.Join(names, ", "), one)
+	return fmt.Errorf("%s holds %d skills (%s): import one at a time, e.g. ackn4th skills import %s", from, len(top), strings.Join(names, ", "), ui.ShellArg(one))
 }
 
 // prepare parses and checks a skill to import.
@@ -644,20 +669,26 @@ type Review struct {
 	OldDigest string
 	// Changes are the files added, changed or removed against Old's.
 	Changes []FileChange
+	// Left are the folder's credential files, which aren't imported.
+	Left []string
 }
 
 // FileChange is one file a re-import adds ('A'), changes ('M') or
-// removes ('D'). Old and New are its contents.
+// removes ('D'). Old and New are its contents; Exec says it turns
+// executable (+1) or stops being so (-1).
 type FileChange struct {
 	Path     string
 	Op       byte
 	Runnable bool
 	Old, New []byte
+	Exec     int
 }
 
 // Unchanged says importing would change nothing: the library's copy
 // already has this content.
-func (r *Review) Unchanged() bool { return r.Old != nil && r.Digest == r.OldDigest }
+func (r *Review) Unchanged() bool {
+	return r.Old != nil && r.Digest == r.OldDigest && len(r.Changes) == 0
+}
 
 // Review checks src as Import would and compares it with the library's
 // skill of the same name, without changing anything.
@@ -670,7 +701,7 @@ func (l Library) Review(src Source) (*Review, error) {
 		sk.Files = append(sk.Files, f.Path)
 	}
 	sort.Strings(sk.Files)
-	r := &Review{Skill: sk, Digest: Digest(sk, src.Files), Commit: src.Commit, Exists: l.Has(sk.Name)}
+	r := &Review{Skill: sk, Digest: Digest(sk, src.Files), Commit: src.Commit, Exists: l.Has(sk.Name), Left: src.Left}
 	r.Files = slices.Clone(src.Files)
 	slices.SortFunc(r.Files, func(a, b fetch.File) int { return strings.Compare(a.Path, b.Path) })
 	for _, f := range src.Files {
@@ -701,8 +732,15 @@ func (l Library) Review(src Source) (*Review, error) {
 		switch {
 		case !had:
 			r.Changes = append(r.Changes, FileChange{Path: f.Path, Op: 'A', Runnable: Runnable(f), New: f.Data})
-		case !bytes.Equal(o.Data, f.Data):
-			r.Changes = append(r.Changes, FileChange{Path: f.Path, Op: 'M', Runnable: Runnable(f) || Runnable(o), Old: o.Data, New: f.Data})
+		case !bytes.Equal(o.Data, f.Data) || o.Exec != f.Exec:
+			c := FileChange{Path: f.Path, Op: 'M', Runnable: Runnable(f) || Runnable(o), Old: o.Data, New: f.Data}
+			switch {
+			case f.Exec && !o.Exec:
+				c.Exec = 1
+			case o.Exec && !f.Exec:
+				c.Exec = -1
+			}
+			r.Changes = append(r.Changes, c)
 		}
 	}
 	for _, o := range before {
@@ -712,17 +750,33 @@ func (l Library) Review(src Source) (*Review, error) {
 	return r, nil
 }
 
-// scriptExts are extensions of files agents could run.
+// scriptExts are extensions of files agents could run, build or load.
+// The list only labels files: every text file is shown in a review
+// whatever its name.
 var scriptExts = []string{
-	".sh", ".bash", ".zsh", ".fish", ".py", ".rb", ".pl", ".php", ".js", ".mjs", ".cjs", ".ts",
-	".lua", ".r", ".jar", ".exe", ".bin", ".so", ".dylib", ".dll", ".ps1", ".bat", ".cmd", ".wasm",
+	".sh", ".bash", ".zsh", ".fish", ".ksh", ".csh", ".py", ".pyw", ".rb", ".pl", ".pm", ".php", ".js", ".mjs", ".cjs",
+	".jsx", ".ts", ".tsx", ".mts", ".cts", ".lua", ".r", ".awk", ".sed", ".tcl", ".go", ".rs", ".c", ".cc", ".cpp",
+	".swift", ".kt", ".kts", ".java", ".scala", ".groovy", ".gradle", ".cs", ".fsx", ".ex", ".exs", ".erl", ".jl",
+	".dart", ".nim", ".zig", ".hs", ".ml", ".clj", ".lisp", ".scm", ".rkt", ".mk", ".cmake", ".ninja",
+	".jar", ".exe", ".bin", ".so", ".dylib", ".dll", ".wasm", ".class", ".pyc",
+	".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".vbs", ".vba", ".wsf", ".hta", ".applescript", ".scpt", ".command",
 }
 
+// buildFiles are file names a build tool runs.
+var buildFiles = []string{"makefile", "gnumakefile", "justfile", "rakefile", "dockerfile", "containerfile",
+	"package.json", "setup.py", "pyproject.toml", "build.gradle", "cmakelists.txt", "taskfile.yml", "noxfile.py", "tox.ini"}
+
 // Runnable says whether agents could run f: it's executable, in a
-// scripts/ folder, a script by its extension, or starts with "#!".
+// scripts or bin folder at any depth, a script or build file by its name,
+// or starts with "#!".
 func Runnable(f fetch.File) bool {
-	return f.Exec || strings.HasPrefix(f.Path, "scripts/") ||
-		slices.Contains(scriptExts, strings.ToLower(path.Ext(f.Path))) ||
+	lower := strings.ToLower(f.Path)
+	for _, dir := range strings.Split(path.Dir(lower), "/") {
+		if dir == "scripts" || dir == "script" || dir == "bin" {
+			return true
+		}
+	}
+	return f.Exec || slices.Contains(scriptExts, path.Ext(lower)) || slices.Contains(buildFiles, path.Base(lower)) ||
 		bytes.HasPrefix(f.Data, []byte("#!"))
 }
 
@@ -743,6 +797,14 @@ func checkFiles(files []fetch.File) error {
 		total += len(f.Data)
 		if !fs.ValidPath(f.Path) || f.Path == "." {
 			return fmt.Errorf("%q: paths must stay inside the skill's folder", f.Path)
+		}
+	}
+	if err := fetch.CheckNames(append([]fetch.File{{Path: "SKILL.md"}}, files...)); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if workspace.IsSecret(f.Path) {
+			return fmt.Errorf("%s: a credential file: a skill doesn't bring those", f.Path)
 		}
 	}
 	if total > MaxFilesBytes {

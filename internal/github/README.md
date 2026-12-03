@@ -56,11 +56,14 @@ ackn4th start-task --repo acme/web --branch fix/login-safari \
   `docs/CONTRIBUTING.md`) and
   tells it to follow it, so text in a repository steers agents as much as
   a skill does. With `--repo`, before the first task in a clone of a repository whose
-  owner isn't your gh login, ackn4th shows that guidance, as the brief
-  quotes it, and asks. It asks again only when the guidance changes, and
-  then shows a diff. `--yes` answers yes (needed without a terminal). In
-  the dashboard, launching shows a **read them** box beside the repo: read
-  the files in the clone, tick it, and launch again. What you've read is
+  owner isn't your gh login, ackn4th shows that guidance, whole files, as
+  it is on the branch the task uses (after `--branch` switches to it),
+  and asks. It asks again only when the guidance changes, and then shows a
+  diff. `--yes` answers yes (needed without a terminal). In the dashboard,
+  launching shows a **read them** box beside the repo: read the files in
+  the clone, tick it, and launch again. The tick holds for that repo,
+  branch and content only: if the files change before launch, it asks
+  again. What you've read is
   remembered in ackn4th's data directory, which agents can't reach.
 - **`--branch name`** puts the workspace on that branch before the agents
   start: the local branch if there is one, else the branch from GitHub

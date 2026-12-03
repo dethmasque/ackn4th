@@ -318,6 +318,14 @@ func (s *Store) ScratchPath(id string, n int) string {
 	return filepath.Join(s.Dir(id), "scratch", fmt.Sprint(n+1))
 }
 
+// SkillsPath is where agent n's (0-based) skills' files are copied for a
+// run: in the task's directory, beside scratch rather than in it, so its
+// commands can read them (the sandbox grants that) but never change or
+// replace them.
+func (s *Store) SkillsPath(id string, n int) string {
+	return filepath.Join(s.Dir(id), "skills", fmt.Sprint(n+1))
+}
+
 // LogPath is the background runner's output file.
 func (s *Store) LogPath(id string) string { return filepath.Join(s.Dir(id), "runner.log") }
 

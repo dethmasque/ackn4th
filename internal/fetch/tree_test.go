@@ -209,7 +209,8 @@ func TestIsGit(t *testing.T) {
 	}
 }
 
-// A git archive's tarball records its commit; Tree reports it.
+// A git archive's tarball records its commit, but anyone who makes an
+// archive can write that comment: Tree reports it only from GitHub's.
 func TestTreeCommit(t *testing.T) {
 	sha := strings.Repeat("ab", 20)
 	var buf bytes.Buffer
@@ -223,8 +224,76 @@ func TestTreeCommit(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.tar.gz")
 	os.WriteFile(p, buf.Bytes(), 0o600)
 	f, err := Tree(context.Background(), p, lim)
-	if err != nil || f.Commit != sha || paths(f) != "s/SKILL.md" {
-		t.Errorf("%+v %v", f, err)
+	if err != nil || f.Commit != "" || paths(f) != "s/SKILL.md" {
+		t.Errorf("a local archive's comment isn't a commit: %+v %v", f, err)
+	}
+	tr := &tree{ctx: context.Background(), lim: lim, src: "x", trusted: true}
+	if err := tr.archive(bytes.NewReader(buf.Bytes()), ".tar.gz", "", nil); err != nil || tr.commit != sha {
+		t.Errorf("GitHub's: %q %v", tr.commit, err)
+	}
+}
+
+// What would land differently from what's read is refused: a path twice,
+// two that differ only in case, a name with control characters.
+func TestTreeAmbiguous(t *testing.T) {
+	dir := t.TempDir()
+	for name, entries := range map[string][][2]string{
+		"twice":   {{"s/SKILL.md", "read"}, {"s/SKILL.md", "lands"}},
+		"case":    {{"s/SKILL.md", "x"}, {"s/skill.md", "y"}},
+		"control": {{"s/SKILL.md", "x"}, {"s/\x1b[2Jevil.sh", "y"}},
+		"bidi":    {{"s/SKILL.md", "x"}, {"s/a\u202Ehs.txt", "y"}},
+	} {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		for _, e := range entries {
+			tw.WriteHeader(&tar.Header{Name: e[0], Mode: 0o644, Size: int64(len(e[1])), Typeflag: tar.TypeReg})
+			tw.Write([]byte(e[1]))
+		}
+		tw.Close()
+		gz.Close()
+		p := filepath.Join(dir, name+".tar.gz")
+		os.WriteFile(p, buf.Bytes(), 0o600)
+		if _, err := Tree(context.Background(), p, lim); err == nil {
+			t.Errorf("%s: should be refused", name)
+		}
+	}
+}
+
+// A download may not be redirected off https.
+func TestRedirectHTTPS(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("evil")) }))
+	defer plain.Close()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/s.tar.gz", http.StatusFound)
+	}))
+	defer srv.Close()
+	old := http.DefaultClient
+	http.DefaultClient = srv.Client()
+	defer func() { http.DefaultClient = old }()
+	if _, err := Tree(context.Background(), srv.URL+"/s.tar.gz", lim); err == nil || !strings.Contains(err.Error(), "https only") {
+		t.Errorf("folder: %v", err)
+	}
+	if _, err := Get(context.Background(), srv.URL+"/SKILL.md", 1<<10, "skill"); err == nil || !strings.Contains(err.Error(), "https only") {
+		t.Errorf("file: %v", err)
+	}
+}
+
+// A zip's entry count is read from its end record before its index.
+func TestZipEntries(t *testing.T) {
+	var zb bytes.Buffer
+	zw := zip.NewWriter(&zb)
+	for _, n := range []string{"a", "b", "c"} {
+		w, _ := zw.Create(n)
+		w.Write([]byte("x"))
+	}
+	zw.SetComment("PK\x05\x06 in the comment")
+	zw.Close()
+	if n, err := zipEntries(zb.Bytes()); err != nil || n != 3 {
+		t.Errorf("zipEntries = %d, %v", n, err)
+	}
+	if _, err := zipEntries([]byte("not a zip")); err == nil {
+		t.Error("no end record should be an error")
 	}
 }
 

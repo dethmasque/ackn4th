@@ -39,8 +39,12 @@ func (t *Term) Box(title string, lines []string) {
 		top = t.Green("╔══[ ") + t.Bold(t.Lime(title)) + t.Green(" ]"+fill+"╗")
 	}
 	t.Println(top)
+	// Long lines wrap, spaces kept: a box shows all of what it's given
+	// (what's reviewed in one must not hide past its edge).
 	for _, l := range lines {
-		t.Println(t.Green("║ "), pad(truncateVisible(l, inner), inner), t.Green(" ║"))
+		for _, w := range strings.Split(ansi.Hardwrap(l, inner, true), "\n") {
+			t.Println(t.Green("║ "), pad(w, inner), t.Green(" ║"))
+		}
 	}
 	t.Println(t.Green("╚" + strings.Repeat("═", inner+2) + "╝"))
 }

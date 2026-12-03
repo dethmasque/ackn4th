@@ -170,12 +170,12 @@ func (r *Runner) recordOrigin(t *Task, dir string) {
 }
 
 // copySkillFiles copies the files agent i's skills brought into its
-// scratch directory, one folder per skill, replacing an earlier run's
-// copy. It returns the folder ("" when no skill brought files), and the
+// skills directory (Store.SkillsPath), one folder per skill, replacing an
+// earlier run's copy. It returns the folder ("" when no skill brought files), and the
 // skills as the agent gets them: one whose files can't be copied keeps its
 // text, with a notice, but no files.
 func (r *Runner) copySkillFiles(t *Task, i int, skills []*skill.Skill) (string, []*skill.Skill, error) {
-	dir, err := filepath.Abs(filepath.Join(r.Store.ScratchPath(t.ID, i), "skills"))
+	dir, err := filepath.Abs(r.Store.SkillsPath(t.ID, i))
 	if err != nil {
 		return "", nil, err
 	}
@@ -325,8 +325,9 @@ func (r *Runner) setup(t *Task) (*run, error) {
 		}
 		var skillFiles *workspace.Workspace
 		if d := team[i].SkillDir; d != "" {
-			// Readable to the agent's commands, never writable: a script
-			// can't change what the next one runs.
+			// Readable to the agent's commands, never writable, and outside
+			// scratch: a script can't change what the next one runs, nor
+			// swap the folder for a link read_skill_file would follow.
 			box.Fixed = []string{d}
 			if skillFiles, err = workspace.Open(d, nil, r.MaxFileBytes); err != nil {
 				rn.close()

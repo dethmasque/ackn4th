@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -32,16 +33,21 @@ func wrap(cfg Config, argv []string) ([]string, error) {
 	}
 	p.WriteString(" (subpath " + sbQuote(cfg.Scratch) + ")" +
 		` (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/"))` + "\n")
-	fmt.Fprintf(&p, "(deny file-write* (subpath %s) (subpath %s))\n",
-		sbQuote(filepath.Join(cfg.Workspace, ".git")), sbQuote(filepath.Join(cfg.Workspace, ".ackn4th")))
+	// Git's and ackn4th's own directories, at any depth and in any case,
+	// whether they exist yet or not: a repository config agents wrote
+	// would run its programs when ackn4th or the person runs git.
+	fmt.Fprintf(&p, "(deny file-write* (require-all (subpath %s) (regex #\"%s\")))\n",
+		sbQuote(cfg.Workspace), anyCase(`/\.(git|ackn4th)(/|$)`))
 	// Reads: no secrets, wherever they are.
 	p.WriteString("(deny file-read* file-write*")
 	for _, h := range hidden(cfg) {
 		p.WriteString(" (subpath " + sbQuote(h) + ")")
 	}
 	// Names match in any case, as the filesystem does.
-	for _, re := range []string{`/\.env(\.[^/]*)?$`, `\.(pem|key|p12|pfx)$`, `/id_(rsa|ed25519)[^/]*$`, `/\.(netrc|npmrc|pypirc)$`} {
-		p.WriteString(` (regex #"` + anyCase(re) + `")`)
+	if !cfg.WorkspaceSecrets {
+		for _, re := range []string{`/\.env(\.[^/]*)?$`, `\.(pem|key|p12|pfx)$`, `/id_(rsa|ed25519)[^/]*$`, `/\.(netrc|npmrc|pypirc)$`} {
+			p.WriteString(` (regex #"` + anyCase(re) + `")`)
+		}
 	}
 	p.WriteString(")\n")
 	fmt.Fprintf(&p, "(allow file-read* (require-all (subpath %s) (regex #\"%s\")))\n", sbQuote(cfg.Workspace), anyCase(`\.(example|sample|template|dist)$`))
@@ -50,7 +56,7 @@ func wrap(cfg Config, argv []string) ([]string, error) {
 	// Tools that resolve paths (Node's realpath, Copilot's directory
 	// checks) stat every parent: let them see that the parents exist, not
 	// what's in them.
-	if anc := ancestors(append([]string{cfg.Scratch, cfg.Workspace}, cfg.Keep...)); len(anc) > 0 {
+	if anc := ancestors(slices.Concat([]string{cfg.Scratch, cfg.Workspace}, cfg.Keep, cfg.Fixed)); len(anc) > 0 {
 		p.WriteString("(allow file-read-metadata")
 		for _, a := range anc {
 			p.WriteString(" (literal " + sbQuote(a) + ")")
@@ -62,8 +68,15 @@ func wrap(cfg Config, argv []string) ([]string, error) {
 		fmt.Fprintf(&p, "(allow file-read* file-write* (subpath %s))\n", sbQuote(k))
 	}
 	for _, f := range cfg.Fixed {
-		fmt.Fprintf(&p, "(deny file-write* (subpath %s))\n", sbQuote(f))
+		fmt.Fprintf(&p, "(allow file-read* (subpath %s))\n(deny file-write* (subpath %s))\n", sbQuote(f), sbQuote(f))
 	}
+	// The roots themselves can't be removed, renamed or replaced: a
+	// scratch swapped for a link to the home would be the next command's.
+	p.WriteString("(deny file-write-unlink file-write-mode file-write-owner")
+	for _, r := range slices.Concat([]string{cfg.Workspace, cfg.Scratch}, cfg.Keep) {
+		p.WriteString(" (literal " + sbQuote(r) + ")")
+	}
+	p.WriteString(")\n")
 	// No keychain, and nothing started outside the sandbox: no apps,
 	// Apple Events or Launch Services.
 	keychain := `(global-name "com.apple.SecurityServer") (global-name "com.apple.securityd")`
