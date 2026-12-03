@@ -621,24 +621,33 @@ func (f *form) paste(s string) {
 // task's ticked, and any the field names that the library lacks, so they
 // can be taken off too.
 func (f *form) openSkills() {
-	d := &dropdown{owner: field{kind: "skills"}, multi: map[int]bool{}}
-	if f.opt.Skills != nil {
-		d.choices = f.opt.Skills()
+	d, err := skillsDropdown(f.opt.Skills, skill.SplitNames(f.skills.String()))
+	if err != nil {
+		f.err = err.Error()
+		return
 	}
-	have := skill.SplitNames(f.skills.String())
+	f.drop = d
+}
+
+// skillsDropdown builds the skills picker: the library's skills, with have
+// ticked, and any name in have the library lacks, so it can be taken off too.
+func skillsDropdown(lib func() []Choice, have []string) (*dropdown, error) {
+	d := &dropdown{owner: field{kind: "skills"}, multi: map[int]bool{}}
+	if lib != nil {
+		d.choices = lib()
+	}
 	for _, name := range have {
 		if !slices.ContainsFunc(d.choices, func(c Choice) bool { return c.Value == name }) {
 			d.choices = append(d.choices, Choice{Value: name, Note: "not in your library"})
 		}
 	}
 	if len(d.choices) == 0 {
-		f.err = skill.ErrEmpty.Error()
-		return
+		return nil, skill.ErrEmpty
 	}
 	for i, c := range d.choices {
 		d.multi[i] = slices.Contains(have, c.Value)
 	}
-	f.drop = d
+	return d, nil
 }
 
 // unknownSkills reports skills the library lacks, among those not in had
@@ -668,8 +677,14 @@ func (f *form) unknownSkills(skills, had []string) error {
 // pickSkills sets the skills field from the picker's ticks: the skills it
 // had keep their order, and new ones follow.
 func (f *form) pickSkills(d *dropdown) {
+	f.skills = newInput(pickSkillsInto(f.skills.String(), d))
+}
+
+// pickSkillsInto sets a comma-separated skills field from the picker's
+// ticks: the skills it had keep their order, and new ones follow.
+func pickSkillsInto(cur string, d *dropdown) string {
 	var out []string
-	for _, name := range skill.SplitNames(f.skills.String()) {
+	for _, name := range skill.SplitNames(cur) {
 		if i := slices.IndexFunc(d.choices, func(c Choice) bool { return c.Value == name }); i >= 0 && d.multi[i] && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
@@ -679,7 +694,7 @@ func (f *form) pickSkills(d *dropdown) {
 			out = append(out, c.Value)
 		}
 	}
-	f.skills = newInput(strings.Join(out, ", "))
+	return strings.Join(out, ", ")
 }
 
 // open shows the dropdown for an agent field.
