@@ -228,3 +228,84 @@ func TestRoleImportErrorWraps(t *testing.T) {
 		}
 	}
 }
+
+// The role editor's skills field opens the same picker the new-task form
+// does: space ticks, enter keeps what's ticked, esc changes nothing, and a
+// name the library lacks is listed so it can come off.
+func TestRoleEditorPicksSkills(t *testing.T) {
+	var launched []NewTask
+	opt := formOptions(task.NewStore(t.TempDir()), &launched)
+	var store role.Store
+	opt.RoleAdmin, store = roleAdmin(t)
+	opt.Skills = func() []Choice {
+		return []Choice{{Value: "go-style", Note: "How we write Go"}, {Value: "owasp-audit", Note: "OWASP Top 10"}}
+	}
+	m := newModel(opt)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	pressKeys := func(keys ...string) {
+		for _, k := range keys {
+			var km tea.KeyPressMsg
+			switch k {
+			case "enter":
+				km = tea.KeyPressMsg{Code: tea.KeyEnter}
+			case "space":
+				km = tea.KeyPressMsg{Code: ' ', Text: " "}
+			case "down":
+				km = tea.KeyPressMsg{Code: tea.KeyDown}
+			case "esc":
+				km = tea.KeyPressMsg{Code: tea.KeyEscape}
+			default:
+				km = tea.KeyPressMsg{Code: rune(k[0]), Text: k}
+			}
+			m.Update(km)
+		}
+	}
+	key(m, "R")
+	m.roles.idx = slices.IndexFunc(m.roles.entries, func(e RoleEntry) bool { return e.Role.Name == "backend_dev" })
+	key(m, "e")
+	e := m.roles.edit
+	if e == nil {
+		t.Fatal("no editor")
+	}
+	e.fields[reSkills] = newInput("gone, go-style")
+	e.focus = reSkills
+	pressKeys("enter")
+	if e.drop == nil || len(e.drop.choices) != 3 {
+		t.Fatalf("enter should open the picker with the library and the missing skill: %+v", e.drop)
+	}
+	checkScreen(t, m, [2]int{120, 40}, "OWASP Top 10")
+	checkScreen(t, m, [2]int{120, 40}, "not in your library")
+	checkScreen(t, m, [2]int{120, 40}, "space picks")
+	pressKeys("esc")
+	if e.drop != nil || e.fields[reSkills].String() != "gone, go-style" {
+		t.Fatalf("esc should change nothing: %q", e.fields[reSkills].String())
+	}
+	// detach go-style, attach owasp-audit, detach gone
+	pressKeys("enter", "space", "down", "space", "down", "space", "enter")
+	if e.drop != nil || e.fields[reSkills].String() != "owasp-audit" {
+		t.Fatalf("skills = %q", e.fields[reSkills].String())
+	}
+	pressKeys("enter", "space", "enter") // attach go-style again, after the one kept
+	if got := e.fields[reSkills].String(); got != "owasp-audit, go-style" {
+		t.Fatalf("skills = %q", got)
+	}
+	key(m, "ctrl+s")
+	if m.roles.edit != nil {
+		t.Fatalf("not saved: %s", m.roles.edit.err)
+	}
+	reg, _ := role.Load(store.Dir)
+	r, err := reg.Get("backend_dev")
+	if err != nil || !slices.Equal(r.Skills, []string{"owasp-audit", "go-style"}) {
+		t.Fatalf("saved %+v, %v", r, err)
+	}
+
+	// With nothing to pick it says so instead of opening.
+	m.opt.Skills = func() []Choice { return nil }
+	key(m, "e")
+	m.roles.edit.fields[reSkills] = newInput("")
+	m.roles.edit.focus = reSkills
+	pressKeys("enter")
+	if m.roles.edit.drop != nil || !strings.Contains(m.roles.edit.err, "library is empty") {
+		t.Errorf("an empty library: drop %v, err %q", m.roles.edit.drop != nil, m.roles.edit.err)
+	}
+}
