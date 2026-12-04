@@ -14,16 +14,16 @@ import (
 // from someone else (a skill, a cloned repository), show the person what
 // it is and ask.
 
-// review shows lines in a box titled title and, when ask is set, asks
-// question before going on, unless yes (a --force or --yes) answered it.
-// Without a terminal, refuse is the error: it should say which flag
-// answers yes.
-func (a *app) review(title string, lines []string, ask bool, question string, refuse error, yes bool) error {
+// review shows lines in a box titled title and asks question before
+// going on, unless yes (a --yes) answered it. why and fix are confirm's:
+// what the person is deciding about, and without a terminal, the flag
+// that answers yes.
+func (a *app) review(title string, lines []string, question string, why error, fix string, yes bool) error {
 	a.term.Box(title, lines)
-	if !ask || yes {
+	if yes {
 		return nil
 	}
-	return a.confirm(refuse, question)
+	return a.confirm(why, fix, question)
 }
 
 // fingerprint renders a content fingerprint and a commit, short.

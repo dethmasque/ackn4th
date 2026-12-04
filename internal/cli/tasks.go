@@ -1212,8 +1212,8 @@ func deleteTaskCmd(a *app) *cobra.Command {
 				return err
 			}
 			if !yes {
-				err := fmt.Errorf("this deletes task %s's transcript and agent state; re-run with --yes to confirm", tk.Label())
-				if err := a.confirm(err, "delete task "+tk.Label()+"?"); err != nil {
+				why := fmt.Errorf("this deletes task %s's transcript and agent state", tk.Label())
+				if err := a.confirm(why, "re-run with --yes to confirm", "delete task "+tk.Label()+"?"); err != nil {
 					return err
 				}
 			}

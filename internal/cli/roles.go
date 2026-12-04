@@ -93,7 +93,7 @@ func (a *app) editFile(path string, before []byte, check func([]byte) error) err
 		if err = check(data); err == nil {
 			return nil
 		}
-		if a.confirm(err, "edit it again?") != nil {
+		if a.confirm(err, "", "edit it again?") != nil {
 			restore()
 			return fmt.Errorf("%w (nothing was changed)", err)
 		}
@@ -525,7 +525,7 @@ An imported role is instructions your agents will follow: read it first.`,
 				if err == nil {
 					r, path, err = store.SaveFile(data, src, force)
 				}
-				if errors.Is(err, role.ErrExists) && a.confirm(err, "replace it?") == nil {
+				if errors.Is(err, role.ErrExists) && a.confirm(err, "pass --force to replace it", "replace it?") == nil {
 					r, path, err = store.SaveFile(data, src, true)
 				}
 				if err != nil {
@@ -580,7 +580,7 @@ func roleRemoveCmd(a *app) *cobra.Command {
 				return store.Remove(name) // says why there's nothing to remove
 			}
 			if !yes {
-				if err := a.confirm(errors.New("pass --yes to delete "+store.Path(name)), "delete your role "+name+"?"); err != nil {
+				if err := a.confirm(nil, "pass --yes to delete "+store.Path(name), "delete your role "+name+"?"); err != nil {
 					return err
 				}
 			}

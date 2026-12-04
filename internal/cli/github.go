@@ -158,9 +158,7 @@ func (a *app) reviewRepo(ctx context.Context, repo, branch, owner, dir string, q
 			}
 			lines = append(lines, a.diffLines([]byte(old), g.Data)...)
 		}
-		lines = append([]string{a.term.Gray("every agent's brief quotes these, to follow: read them in full in " + workspace.Tilde(dir))}, lines...)
-		if err := a.review("GUIDANCE FROM "+strings.ToUpper(repo), lines, true, "start the task with it?",
-			fmt.Errorf("%w: then pass --yes", why), yes); err != nil {
+		if err := a.review("GUIDANCE FROM "+strings.ToUpper(repo), lines, "start the task with it?", why, "then pass --yes", yes); err != nil {
 			return err
 		}
 	}

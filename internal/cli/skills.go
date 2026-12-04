@@ -280,7 +280,7 @@ nothing; ` + "`ackn4th skills attach <skill> <role>`" + ` does.`,
 		},
 	}
 	cmd.Flags().StringVar(&opt.expect, "expect", "", "import without asking if the skill's fingerprint is this (sha256:…, as its review showed, or its first 16+ hex digits); fail otherwise")
-	cmd.Flags().BoolVar(&opt.replace, "replace", false, "with --expect, or without a terminal: replace a skill of the same name")
+	cmd.Flags().BoolVar(&opt.replace, "replace", false, "with --expect: replace a skill of the same name (a terminal asks instead)")
 	return cmd
 }
 
@@ -340,9 +340,10 @@ func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, opt
 	}
 	// The review always shows; a fingerprint given ahead answers it.
 	a.term.Box("IMPORT "+strings.ToUpper(name), a.skillReview(rv, lib, in))
-	flags := "--expect " + rv.Digest
+	// Named in full: skills add <path> comes here too, and has no --expect.
+	again := "ackn4th skills import " + ui.ShellArg(src) + " --expect " + rv.Digest
 	if rv.Exists {
-		flags += " --replace"
+		again += " --replace"
 	}
 	switch {
 	case rv.Exists && expected && !opt.replace:
@@ -353,8 +354,7 @@ func (a *app) importSkill(cmd *cobra.Command, lib skill.Library, src string, opt
 		if rv.Exists {
 			q = "replace your " + name + "?"
 		}
-		refuse := fmt.Errorf("read it, then import it with %s", flags)
-		if err := a.confirm(refuse, q); err != nil {
+		if err := a.confirm(nil, "read it, then import it with `"+again+"`", q); err != nil {
 			return err
 		}
 	}
@@ -581,7 +581,7 @@ Given a file or https URL instead of a name, add imports it, as
 				return err
 			}
 			if lib.Has(name) && !force {
-				if err := a.confirm(fmt.Errorf("%w: %s (pass --force to replace it)", skill.ErrExists, lib.Path(name)), "replace it?"); err != nil {
+				if err := a.confirm(fmt.Errorf("%w: %s", skill.ErrExists, lib.Path(name)), "pass --force to replace it", "replace it?"); err != nil {
 					return err
 				}
 			}
@@ -621,7 +621,7 @@ Given a file or https URL instead of a name, add imports it, as
 	f.StringVarP(&prompt, "prompt", "p", "", "the skill's instructions, as `text`")
 	f.StringVar(&promptFile, "prompt-file", "", "read the instructions from a `file` ('-' for stdin)")
 	f.BoolVar(&edit, "edit", false, "open the result in your editor before saving")
-	f.BoolVar(&force, "force", false, "replace a skill with the same name")
+	f.BoolVar(&force, "force", false, "replace a skill with the same name (a path or URL is imported instead, which shows it and asks: see skills import)")
 	return cmd
 }
 
@@ -654,7 +654,7 @@ the change from the next time a task starts or resumes.`,
 		Args: upTo(1, "<name>"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !a.interactive() {
-				return errors.New("skills edit needs a terminal: in scripts, use `skills add <name> --force` or `skills import --expect`")
+				return errors.New("skills edit needs a terminal: in scripts, use `skills add <name> --prompt-file <file> --force`, or `skills import <source> --expect <fingerprint> --replace`")
 			}
 			lib, err := skillLibrary()
 			if err != nil {
@@ -710,7 +710,7 @@ func skillRemoveCmd(a *app) *cobra.Command {
 				if len(users) > 0 {
 					q = fmt.Sprintf("delete the skill %s and detach it from %s?", name, strings.Join(users, ", "))
 				}
-				if err := a.confirm(errors.New("pass --yes to delete "+lib.Path(name)), q); err != nil {
+				if err := a.confirm(nil, "pass --yes to delete "+lib.Path(name), q); err != nil {
 					return err
 				}
 			}

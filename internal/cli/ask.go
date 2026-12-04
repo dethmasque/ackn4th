@@ -144,13 +144,23 @@ func pick(v string, opts []option) (string, bool) {
 	return "", false
 }
 
-// confirm asks a yes/no question, defaulting to no. Non-interactively it
-// returns err.
-func (a *app) confirm(err error, question string) error {
+// confirm asks a yes/no question, defaulting to no. why, if set, is what
+// the person is deciding about, shown first. Without a terminal there's
+// no asking: it fails with why and then fix, which says how to answer
+// ahead (a flag). A terminal never shows fix: the answer is y.
+func (a *app) confirm(why error, fix, question string) error {
 	if !a.interactive() {
-		return err
+		switch {
+		case why != nil && fix != "":
+			return fmt.Errorf("%w: %s", why, fix)
+		case why != nil:
+			return why
+		case fix != "":
+			return errors.New(fix)
+		}
+		return errors.New("no terminal to ask: " + question)
 	}
-	a.cause(err)
+	a.cause(why)
 	fmt.Fprint(os.Stdout, a.term.Bold("  "+question+" [y/N] "))
 	line, _ := a.stdin().ReadString('\n')
 	if ans := strings.ToLower(strings.TrimSpace(line)); ans != "y" && ans != "yes" {
