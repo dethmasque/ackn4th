@@ -36,6 +36,11 @@ type NewTask struct {
 	// its role's.
 	Skills []string
 	Agents []NewAgent
+	// Reviewed is the fingerprint of the agent guidance the person read,
+	// as a ReviewRequired gave it, for Repo on Branch (they ticked the
+	// box); "" if they weren't asked. The host asks again if what's on
+	// disk differs.
+	Reviewed string
 }
 
 // NewAgent is one agent row of the form.
@@ -55,6 +60,21 @@ type LoginRequired struct {
 
 func (e *LoginRequired) Error() string { return e.Err.Error() }
 func (e *LoginRequired) Unwrap() error { return e.Err }
+
+// ReviewRequired is the host's answer to a task for a clone of someone
+// else's repository whose agent guidance (AGENTS.md, CLAUDE.md, …) the
+// person hasn't read in this form yet: every agent's brief quotes it, to
+// follow. The form asks them to tick that they have, and launch again.
+type ReviewRequired struct {
+	Repo   string   // as the form gave it
+	Branch string   // as the form gave it
+	Files  []string // the guidance files, new or changed
+	Digest string   // their fingerprint, as shown in the clone
+	Err    error
+}
+
+func (e *ReviewRequired) Error() string { return e.Err.Error() }
+func (e *ReviewRequired) Unwrap() error { return e.Err }
 
 // Choice is one option the form offers.
 type Choice struct {
@@ -182,7 +202,7 @@ func (in *input) edit(k string, multiline bool) bool {
 
 // field identifies one focusable control.
 type field struct {
-	kind  string // prompt name workspace trust mode rounds role provider model effort remove add cancel launch
+	kind  string // prompt name workspace trust repo branch reviewed mode rounds role provider model effort remove add cancel launch
 	agent int
 }
 
@@ -215,16 +235,20 @@ type form struct {
 	cost      input // the spending cap, in dollars
 	skills    input // the task's skills, comma-separated
 	trust     bool
-	parallel  bool
-	draftPR   bool
-	agents    []agentRow
-	focus     int
-	drop      *dropdown
-	err       string
-	help      bool     // the help panel is open
-	login     []string // providers to sign in to, when err says so
-	busy      bool
-	top       int // first agent row shown, when they don't all fit
+	// review is the host's ReviewRequired for the repo, and reviewed the
+	// box ticked in answer.
+	review   *ReviewRequired
+	reviewed bool
+	parallel bool
+	draftPR  bool
+	agents   []agentRow
+	focus    int
+	drop     *dropdown
+	err      string
+	help     bool     // the help panel is open
+	login    []string // providers to sign in to, when err says so
+	busy     bool
+	top      int // first agent row shown, when they don't all fit
 	// belowAgents is the form's row under the last agent row, and x, y
 	// where the form was drawn: the walkthrough's tooltip points there.
 	belowAgents, x, y int
@@ -341,6 +365,22 @@ func (f *form) untrusted() bool {
 	return f.opt.Trusted != nil && !f.opt.Trusted(strings.TrimSpace(f.workspace.String()))
 }
 
+// reviewedDigest is the fingerprint the person ticked to say they read,
+// or "".
+func (f *form) reviewedDigest() string {
+	if f.reviewAsked() && f.reviewed {
+		return f.review.Digest
+	}
+	return ""
+}
+
+// reviewAsked reports whether the host asked for the repo in the form to
+// be reviewed.
+func (f *form) reviewAsked() bool {
+	return f.review != nil && strings.TrimSpace(f.repo.String()) == f.review.Repo &&
+		strings.TrimSpace(f.branch.String()) == f.review.Branch
+}
+
 // fields lists the controls in tab order, row by row.
 func (f *form) rows() [][]field {
 	if f.message {
@@ -358,7 +398,11 @@ func (f *form) rows() [][]field {
 	if f.untrusted() {
 		ws = append(ws, field{kind: "trust"})
 	}
-	rows = append(rows, ws, []field{{kind: "repo"}, {kind: "branch"}}, []field{{kind: "skills"}}, []field{{kind: "mode"}, {kind: "rounds"}, {kind: "cost"}, {kind: "pr"}})
+	gh := []field{{kind: "repo"}, {kind: "branch"}}
+	if f.reviewAsked() {
+		gh = append(gh, field{kind: "reviewed"})
+	}
+	rows = append(rows, ws, gh, []field{{kind: "skills"}}, []field{{kind: "mode"}, {kind: "rounds"}, {kind: "cost"}, {kind: "pr"}})
 	for i := range f.agents {
 		rows = append(rows, []field{{"role", i}, {"provider", i}, {"model", i}, {"effort", i}, {"remove", i}})
 	}
@@ -568,6 +612,8 @@ func (f *form) activate(cur field) (tea.Cmd, bool) {
 	switch cur.kind {
 	case "trust":
 		f.trust = !f.trust
+	case "reviewed":
+		f.reviewed = !f.reviewed
 	case "mode":
 		f.parallel = !f.parallel
 	case "pr":
@@ -832,6 +878,7 @@ func (f *form) request() (NewTask, error) {
 		Repo:      strings.TrimSpace(f.repo.String()),
 		Branch:    strings.TrimSpace(f.branch.String()),
 		Skills:    skill.SplitNames(f.skills.String()),
+		Reviewed:  f.reviewedDigest(),
 	}
 	if err := f.unknownSkills(t.Skills, nil); err != nil {
 		f.focusOn(field{kind: "skills"})
@@ -852,6 +899,10 @@ func (f *form) request() (NewTask, error) {
 	if t.Workspace == "" && t.Repo == "" {
 		f.focusOn(field{kind: "workspace"})
 		return t, errors.New("choose a workspace directory, or a GitHub repo")
+	}
+	if f.reviewAsked() && !f.reviewed {
+		f.focusOn(field{kind: "reviewed"})
+		return t, errors.New("read " + strings.Join(f.review.Files, ", ") + " in the clone first: every agent is told to follow them. Then tick “read them”")
 	}
 	if t.Repo == "" && f.untrusted() && !f.trust {
 		f.focusOn(field{kind: "trust"})
@@ -968,6 +1019,11 @@ func (f *form) launched(msg launchedMsg) bool {
 	var lr *LoginRequired
 	if errors.As(msg.err, &lr) && f.opt.Login != nil {
 		f.login = lr.Providers
+	}
+	var rr *ReviewRequired
+	if errors.As(msg.err, &rr) {
+		f.review, f.reviewed = rr, false
+		f.focusOn(field{kind: "reviewed"})
 	}
 	return false
 }
@@ -1156,8 +1212,12 @@ func (f *form) renderSettings(add func(...string), lines *[]string, gap func(), 
 	}
 	add(pDim("WORKSPACE  ") + textField(f.workspace, fieldW, focused("workspace", 0)) + trust)
 	bw := min(28, max(12, (inner-11-9-9)/3))
-	add(pDim("GITHUB     ") + pDim("repo ") + textField(f.repo, inner-11-5-9-bw-2, focused("repo", 0)) +
-		pDim("  branch ") + textField(f.branch, bw, focused("branch", 0)))
+	reviewed := ""
+	if f.reviewAsked() {
+		reviewed = "  " + checkbox("read them", f.reviewed, focused("reviewed", 0))
+	}
+	add(pDim("GITHUB     ") + pDim("repo ") + textField(f.repo, inner-11-5-9-bw-2-width(reviewed), focused("repo", 0)) +
+		pDim("  branch ") + textField(f.branch, bw, focused("branch", 0)) + reviewed)
 	f.skillsRow(add, lines, inner, focused("skills", 0))
 
 	// Mode and rounds.

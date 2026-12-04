@@ -249,7 +249,7 @@ func (a *app) askTrust(dir string) error {
 		"",
 		t.Gray("Saved to workspace_roots in config.yaml; undo with ") + t.Lime("ackn4th untrust"),
 	})
-	if a.confirm(nil, "trust it?") != nil {
+	if a.confirm(nil, "", "trust it?") != nil {
 		return errors.New("not trusted; nothing was started")
 	}
 	if _, err := a.trust(real); err != nil {

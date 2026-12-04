@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dethmasque/ackn4th/internal/fetch"
 	"github.com/dethmasque/ackn4th/internal/ui"
 	"github.com/dethmasque/ackn4th/internal/workspace"
 )
@@ -24,6 +25,22 @@ import (
 var guidanceFiles = []string{
 	"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md",
 	".cursorrules", "CONTRIBUTING.md", "docs/CONTRIBUTING.md",
+}
+
+// guidanceLimit is how much of each guidance file the brief quotes.
+const guidanceLimit = 10 << 10
+
+// Guidance is the project's guidance files (AGENTS.md, CLAUDE.md, …),
+// whole, which the brief quotes (the first guidanceLimit bytes of each)
+// and tells every agent to follow, with the rest to read in the file.
+func Guidance(ws *workspace.Workspace) []fetch.File {
+	var out []fetch.File
+	for _, name := range guidanceFiles {
+		if text, err := ws.ReadFile(name, 0, 0); err == nil && strings.TrimSpace(text) != "" {
+			out = append(out, fetch.File{Path: name, Data: []byte(strings.TrimSpace(text))})
+		}
+	}
+	return out
 }
 
 var readmeFiles = []string{"README.md", "README", "README.rst", "README.txt", "readme.md", "Readme.md"}
@@ -127,8 +144,9 @@ func Brief(ws *workspace.Workspace, maxBytes int) string {
 		section(title, "~~~~\n"+clip(strings.TrimSpace(text), limit)+"\n~~~~", limit+128)
 		return true
 	}
-	for _, name := range guidanceFiles {
-		quote(name+" (project guidance: follow it)", name, 10<<10)
+	for _, g := range Guidance(ws) {
+		seen[strings.ToLower(g.Path)] = true
+		section(g.Path+" (project guidance: follow it)", "~~~~\n"+clip(string(g.Data), guidanceLimit)+"\n~~~~", guidanceLimit+128)
 	}
 	for _, name := range readmeFiles {
 		if quote(name, name, 8<<10) {

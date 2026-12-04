@@ -18,6 +18,7 @@ import (
 	"github.com/dethmasque/ackn4th/internal/config"
 	"github.com/dethmasque/ackn4th/internal/dash"
 	"github.com/dethmasque/ackn4th/internal/event"
+	"github.com/dethmasque/ackn4th/internal/gitcmd"
 	"github.com/dethmasque/ackn4th/internal/github"
 	"github.com/dethmasque/ackn4th/internal/provider/claudecode"
 	"github.com/dethmasque/ackn4th/internal/provider/openai"
@@ -183,7 +184,7 @@ func (a *app) dashOptions(ctx context.Context, focus string, speak *bool) (dash.
 		Uncommitted: func(dir string) (int, error) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			return github.Uncommitted(ctx, dir)
+			return gitcmd.Uncommitted(ctx, dir)
 		},
 		Trusted: func(dir string) bool {
 			allowed, err := a.cfg.AllowedRoots()
@@ -473,7 +474,7 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 	}
 	var resolved string
 	if req.Repo != "" {
-		resolved, err = a.repoWorkspace(ctx, req.Repo, allowed, true)
+		resolved, err = a.repoWorkspace(ctx, req.Repo, req.Branch, allowed, true, false, req.Reviewed)
 	} else {
 		resolved, err = workspace.Resolve(dir, allowed, true)
 	}
@@ -487,8 +488,10 @@ func (a *app) dashLaunch(ctx context.Context, req dash.NewTask) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if err := a.useBranch(ctx, resolved, req.Branch, true); err != nil {
-		return "", err
+	if req.Repo == "" { // a clone was put on its branch before its review
+		if err := a.useBranch(ctx, resolved, req.Branch, true); err != nil {
+			return "", err
+		}
 	}
 	if req.DraftPR {
 		if err := github.CheckPR(ctx, resolved); err != nil {

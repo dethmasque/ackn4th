@@ -50,11 +50,32 @@ ackn4th start-task --repo acme/web --branch fix/login-safari \
   `default_workspace_root/<name>`. If that directory is already a clone of
   the same repository, it is reused as is; anything else there is an error,
   never overwritten. It replaces `--workspace` and `--scratch`.
+- **Someone else's repository is reviewed first.** Every agent's brief
+  quotes the repository's guidance (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
+  `.github/copilot-instructions.md`, `.cursorrules`, `CONTRIBUTING.md`,
+  `docs/CONTRIBUTING.md`) and
+  tells it to follow it, so text in a repository steers agents as much as
+  a skill does. With `--repo`, before the first task in a clone of a repository whose
+  owner isn't your gh login, ackn4th shows that guidance, whole files, as
+  it is on the branch the task uses (after `--branch` switches to it),
+  and asks. It asks again only when the guidance changes, and then shows a
+  diff. `--yes` answers yes (needed without a terminal). In the dashboard,
+  launching shows a **read them** box beside the repo: read the files in
+  the clone, tick it, and launch again. The tick holds for that repo,
+  branch and content only: if the files change before launch, it asks
+  again. What you've read is
+  remembered in ackn4th's data directory, which agents can't reach.
 - **`--branch name`** puts the workspace on that branch before the agents
   start: the local branch if there is one, else the branch from GitHub
   (fetched with gh's credentials), else a new branch from the current
   commit. Uncommitted changes come along, as with `git switch`. It works
   with `--workspace` too, in any git repository.
+
+Every task, in any git workspace, notes the commit it's on each time it
+starts or resumes, and how many files had uncommitted changes. `show-task`
+and the dashboard show it beside the workspace, and the task's log keeps
+one line per start, so you can tell which code the agents worked on and
+ran.
 
 ## Draft pull requests
 

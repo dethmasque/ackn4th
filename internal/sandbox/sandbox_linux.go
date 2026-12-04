@@ -69,18 +69,23 @@ func wrap(cfg Config, argv []string) ([]string, error) {
 		bind = "--ro-bind"
 	}
 	args = append(args, bind, cfg.Workspace, cfg.Workspace)
+	// A worktree's .git is a file; either kind stays read-only. (One
+	// that doesn't exist yet can't be: ackn4th runs its own git confined
+	// too, so what a command writes there runs nowhere else.)
 	for _, d := range []string{".git", ".ackn4th"} {
-		if p := filepath.Join(cfg.Workspace, d); isDir(p) {
+		if p := filepath.Join(cfg.Workspace, d); exists(p) {
 			args = append(args, "--ro-bind", p, p)
 		}
 	}
 	// Credential files in the workspace read as empty.
-	secrets, err := secretFiles(cfg.Workspace)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range secrets {
-		args = append(args, "--ro-bind", "/dev/null", p)
+	if !cfg.WorkspaceSecrets {
+		secrets, err := secretFiles(cfg.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range secrets {
+			args = append(args, "--ro-bind", "/dev/null", p)
+		}
 	}
 	args = append(args, "--bind", cfg.Scratch, cfg.Scratch)
 	for _, k := range cfg.Keep {
@@ -89,7 +94,8 @@ func wrap(cfg Config, argv []string) ([]string, error) {
 	for _, f := range cfg.Fixed {
 		args = append(args, "--ro-bind", f, f)
 	}
-	// The program itself stays visible, even if it lives under the fresh
+	// (The workspace and scratch roots are mount points, so a command
+	// can't remove or replace them.) The program itself stays visible, even if it lives under the fresh
 	// /tmp.
 	if len(argv) > 0 && filepath.IsAbs(argv[0]) {
 		args = append(args, "--ro-bind-try", argv[0], argv[0])
@@ -97,4 +103,9 @@ func wrap(cfg Config, argv []string) ([]string, error) {
 	args = append(args, "--chdir", cfg.Workspace)
 	args = append(args, argv...)
 	return args, nil
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

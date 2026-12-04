@@ -208,11 +208,10 @@ func changeDiff(c Change) (string, string) {
 	if c.Old.Text == "" && c.Old.Size > 0 || c.New.Text == "" && c.New.Size > 0 {
 		return "", ""
 	}
-	edits, ok := diffLines(splitLines(c.Old.Text), splitLines(c.New.Text))
+	body, adds, dels, ok := Unified(c.Old.Text, c.New.Text, 3)
 	if !ok {
 		return "", " rewritten"
 	}
-	body, adds, dels := unified(edits, 3)
 	stat := fmt.Sprintf(" +%d -%d", adds, dels)
 	if len(body) > maxFileDiff {
 		return "", stat

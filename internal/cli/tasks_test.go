@@ -62,8 +62,15 @@ func TestNoInputFailsFast(t *testing.T) {
 		if _, err := a.choose(missing, "X", []option{{"a", ""}}, false); err != missing {
 			t.Errorf("choose = %v, want the original error", err)
 		}
-		if err := a.confirm(missing, "ok?"); err != missing {
+		if err := a.confirm(missing, "", "ok?"); err != missing {
 			t.Errorf("confirm = %v, want the original error", err)
+		}
+		// The flag that answers ahead is only for a run that can't ask.
+		if err := a.confirm(missing, "pass --yes", "ok?"); !errors.Is(err, missing) || err.Error() != "missing thing: pass --yes" {
+			t.Errorf("confirm = %v, want the reason and then the flag", err)
+		}
+		if err := a.confirm(nil, "pass --yes", "ok?"); err == nil || err.Error() != "pass --yes" {
+			t.Errorf("confirm = %v, want the flag", err)
 		}
 	}
 	t.Setenv(NoInputEnv, "1")

@@ -10,6 +10,7 @@ var fieldTips = map[string]string{
 	"workspace": "the directory the agents work in, e.g. ~/code/app; they can't touch files outside it",
 	"trust":     "agents only work in directories you trust; ticking this trusts this one from now on",
 	"repo":      "owner/name or a github.com URL, e.g. acme/web; cloned with gh, used instead of the workspace",
+	"reviewed":  "every agent's brief quotes this repo's AGENTS.md, CLAUDE.md, … and tells it to follow them: read them in the clone, then tick",
 	"branch":    "optional, e.g. fix/rate-limit: checked out if it exists locally or on origin, else created",
 	"skills":    "skills every agent follows, on top of its role's: ⏎ picks from your library, or type names, comma-separated",
 	"mode":      "turns: one agent at a time, each building on the last · parallel: all at once",

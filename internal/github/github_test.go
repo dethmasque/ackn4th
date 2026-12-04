@@ -103,8 +103,26 @@ func TestDraftPR(t *testing.T) {
 	os.WriteFile(filepath.Join(ws, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o644)
 	os.Remove(filepath.Join(ws, "gone.txt"))
 	os.WriteFile(filepath.Join(ws, "mine.txt"), []byte("not the agents'"), 0o644)
+	// Staged by the person, a secret, and a hook in the work tree (as
+	// husky keeps them) that an agent rewrote: none of it is committed or
+	// run.
+	os.WriteFile(filepath.Join(ws, "staged.txt"), []byte("theirs"), 0o644)
+	run(t, ws, "git", "add", "staged.txt")
+	os.WriteFile(filepath.Join(ws, ".env"), []byte("TOKEN=x"), 0o644)
+	glob := ":(glob)**"
+	if runtime.GOOS != "windows" {
+		os.WriteFile(filepath.Join(ws, glob), []byte("odd name"), 0o644)
+	}
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	os.MkdirAll(filepath.Join(ws, "hooks"), 0o755)
+	os.WriteFile(filepath.Join(ws, "hooks", "pre-commit"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755)
+	run(t, ws, "git", "config", "core.hooksPath", "hooks")
+	files := []string{"a.go", "gone.txt"}
+	if runtime.GOOS != "windows" {
+		files = append(files, glob)
+	}
 
-	url, err := DraftPR(context.Background(), ws, PR{Branch: "ackn4th/k3f9qz", Title: "Add A", Body: "Drafted by ackn4th.", Files: []string{"a.go", "gone.txt"}})
+	url, err := DraftPR(context.Background(), ws, PR{Branch: "ackn4th/k3f9qz", Title: "Add A", Body: "Drafted by ackn4th.", Files: files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,8 +130,12 @@ func TestDraftPR(t *testing.T) {
 		t.Errorf("url = %q", url)
 	}
 	out, _ := exec.Command("git", "-C", bare, "show", "--stat", "--format=%s", "ackn4th/k3f9qz").Output()
-	if s := string(out); !strings.Contains(s, "Add A") || !strings.Contains(s, "a.go") || !strings.Contains(s, "gone.txt") || strings.Contains(s, "mine.txt") {
+	if s := string(out); !strings.Contains(s, "Add A") || !strings.Contains(s, "a.go") || !strings.Contains(s, "gone.txt") ||
+		strings.Contains(s, "mine.txt") || strings.Contains(s, "staged.txt") || strings.Contains(s, ".env") || strings.Contains(s, "hooks") {
 		t.Errorf("pushed commit:\n%s", s)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the work tree's pre-commit hook ran")
 	}
 	if l, _ := os.ReadFile(log); !strings.Contains(string(l), "pr create --draft --base main --head ackn4th/k3f9qz --title Add A") {
 		t.Errorf("gh calls:\n%s", l)
@@ -177,38 +199,5 @@ func TestDraftPRExistingBranch(t *testing.T) {
 	Checkout(ctx, ws, "main")
 	if _, err := DraftPR(ctx, ws, PR{Branch: "main", Existing: true, Title: "T", Files: []string{"a.go"}}); err == nil {
 		t.Error("a pull request from the default branch into itself should be refused")
-	}
-}
-
-func TestUncommitted(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	ws := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
-		cmd.Dir = ws
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	run("init", "-q")
-	os.WriteFile(filepath.Join(ws, "a.txt"), []byte("a"), 0o644)
-	os.WriteFile(filepath.Join(ws, "b.txt"), []byte("b"), 0o644)
-	run("add", ".")
-	run("commit", "-q", "-m", "init")
-	if n, err := Uncommitted(context.Background(), ws); err != nil || n != 0 {
-		t.Fatalf("clean: %d %v", n, err)
-	}
-	os.WriteFile(filepath.Join(ws, "a.txt"), []byte("changed"), 0o644)
-	os.MkdirAll(filepath.Join(ws, "new"), 0o755)
-	os.WriteFile(filepath.Join(ws, "new", "c.txt"), []byte("c"), 0o644)
-	run("mv", "b.txt", "renamed.txt")
-	if n, err := Uncommitted(context.Background(), ws); err != nil || n != 3 {
-		t.Fatalf("changed: %d %v, want 3 (a modified, b renamed, new/c.txt)", n, err)
-	}
-	if _, err := Uncommitted(context.Background(), t.TempDir()); err == nil {
-		t.Error("not a repository should be an error")
 	}
 }

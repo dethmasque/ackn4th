@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -324,7 +325,7 @@ func (s *session) start(prompt string, st provider.Stream) error {
 	if spec.Dir != "" && spec.Dir != box.Workspace {
 		// A CLI that runs from its own folder (Cursor) can't save files
 		// there: they belong in the workspace.
-		box.Fixed = []string{spec.Dir}
+		box.Fixed = append(slices.Clone(box.Fixed), spec.Dir)
 	}
 	cmd, err := sandbox.Command(box, spec.Argv)
 	if err != nil {

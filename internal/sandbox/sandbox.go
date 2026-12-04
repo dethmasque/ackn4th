@@ -63,10 +63,15 @@ type Config struct {
 	Keychain bool
 	// Env adds variables to the allowlisted environment.
 	Env []string
-	// Fixed lists directories inside scratch that stay readable but not
-	// writable, such as a CLI's working directory, so that its files can
-	// only land in the workspace.
+	// Fixed lists directories that stay readable but not writable: a
+	// CLI's working directory inside scratch, so that its files can only
+	// land in the workspace, or skills' files kept in ackn4th's data
+	// directory, which is otherwise hidden.
 	Fixed []string
+	// WorkspaceSecrets lets the command read the workspace's credential
+	// files (.env, *.pem, ...). Only for ackn4th's own git, whose output
+	// no agent sees: git status must hash them like any file.
+	WorkspaceSecrets bool
 }
 
 // Result is a finished command.
@@ -139,6 +144,9 @@ func Run(ctx context.Context, cfg Config, command string, timeout time.Duration)
 	var werr error
 	select {
 	case werr = <-done:
+		// Nothing a command started outlives it: a process left behind
+		// could change scratch, or what the next command runs, unseen.
+		killGroup(cmd)
 	case <-ctx.Done():
 		killGroup(cmd)
 		werr = <-done
@@ -171,6 +179,13 @@ func prepare(cfg Config, argv []string) (*exec.Cmd, error) {
 		if err := os.MkdirAll(filepath.Join(cfg.Scratch, d), 0o700); err != nil {
 			return nil, err
 		}
+	}
+	// A scratch directory that has become a link (a command may have
+	// swapped it) would widen what the next command can write.
+	if fi, err := os.Lstat(cfg.Scratch); err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("sandbox: %s isn't a directory any more", cfg.Scratch)
 	}
 	var err error
 	if cfg.Scratch, err = filepath.EvalSymlinks(cfg.Scratch); err != nil {
@@ -221,6 +236,48 @@ func Command(cfg Config, argv []string) (*exec.Cmd, error) {
 	}
 	cfg.Workspace = ws
 	return prepare(cfg, argv)
+}
+
+// Output runs argv (a program, no shell) confined by cfg and returns its
+// standard output; what it wrote to standard error is in the error. It is
+// for ackn4th's own commands in a workspace agents could have changed,
+// such as git, whose repository config can name programs to run. Scratch
+// may be empty: a temporary one is used and removed.
+func Output(ctx context.Context, cfg Config, argv []string) ([]byte, error) {
+	if cfg.Scratch == "" {
+		tmp, err := os.MkdirTemp("", "ackn4th-sandbox-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(tmp)
+		cfg.Scratch = tmp
+	}
+	cmd, err := Command(cfg, argv)
+	if err != nil {
+		return nil, err
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		killGroup(cmd)
+		<-done
+		err = ctx.Err()
+	}
+	killGroup(cmd)
+	if err != nil {
+		if msg := bytes.TrimSpace(stderr.Bytes()); len(msg) > 0 {
+			return nil, fmt.Errorf("%w: %s", err, msg)
+		}
+		return nil, err
+	}
+	return stdout.Bytes(), nil
 }
 
 // Kill stops a command from Command and its whole process group.

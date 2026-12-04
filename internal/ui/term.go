@@ -18,7 +18,10 @@ type Term struct {
 	W       io.Writer
 	Color   bool // ANSI colors allowed
 	Effects bool // animations allowed (interactive terminal, effects enabled)
-	Width   int
+	Width   int  // for boxes and wrapping: the terminal's, at most 110
+	// Cols is the terminal's full width, 0 when w isn't a terminal: tables
+	// fit it, and print whole when piped.
+	Cols int
 }
 
 // NewTerm inspects w. Colors and effects are disabled for non-terminals,
@@ -31,7 +34,7 @@ func NewTerm(w io.Writer, effects bool) *Term {
 		t.Color = os.Getenv("NO_COLOR") == ""
 		t.Effects = effects && os.Getenv("ACKN4TH_NO_FX") == ""
 		if width, _, err := term.GetSize(int(f.Fd())); err == nil && width > 20 {
-			t.Width = width
+			t.Width, t.Cols = width, width
 		}
 	}
 	if os.Getenv("FORCE_COLOR") != "" && os.Getenv("NO_COLOR") == "" {

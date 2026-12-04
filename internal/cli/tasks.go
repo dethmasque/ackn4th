@@ -42,6 +42,7 @@ type runFlags struct {
 	draftPR    bool
 	maxCost    float64
 	skills     []string
+	yes        bool
 }
 
 func (f *runFlags) register(cmd *cobra.Command) {
@@ -56,6 +57,7 @@ func (f *runFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.repo, "repo", "", "work in a GitHub repository, as `owner/name` or its github.com URL: cloned with gh into default_workspace_root, or reused")
 	cmd.Flags().StringVar(&f.branch, "branch", "", "git `branch` to work on: checked out, fetched from GitHub, or created from the current commit")
 	cmd.Flags().Float64Var(&f.maxCost, "max-cost", 0, "cap the task's spending at `dollars`, estimated from token counts on billed providers (default: spend.per_task)")
+	cmd.Flags().BoolVar(&f.yes, "yes", false, "with --repo: you've read the agent guidance (AGENTS.md, CLAUDE.md, …) of someone else's repository, so don't ask")
 	cmd.Flags().BoolVar(&f.draftPR, "draft-pr", false, "when the task completes, propose its changes as a draft GitHub pull request (needs gh)")
 	cmd.Flags().StringArrayVar(&f.skills, "skills", nil, "`skills` from your library every agent in the task follows, on top of its role's, e.g. owasp-audit,go-style (see ackn4th skills)")
 	rejectNegative(cmd, "rounds")
@@ -428,8 +430,10 @@ func (a *app) launch(ctx context.Context, f *runFlags, args []string, reqs []age
 	if err != nil {
 		return err
 	}
-	if err := a.useBranch(ctx, dir, f.branch, false); err != nil {
-		return err
+	if f.repo == "" { // a clone was put on its branch before its review
+		if err := a.useBranch(ctx, dir, f.branch, false); err != nil {
+			return err
+		}
 	}
 	if f.draftPR {
 		if err := github.CheckPR(ctx, dir); err != nil {
@@ -558,7 +562,7 @@ func (a *app) taskWorkspace(ctx context.Context, f *runFlags, id string) (string
 	case f.scratch && f.branch != "":
 		return "", errors.New("--branch needs a git workspace: use it with --repo or --workspace, not --scratch")
 	case f.repo != "":
-		return a.repoWorkspace(ctx, f.repo, allowed, false)
+		return a.repoWorkspace(ctx, f.repo, f.branch, allowed, false, f.yes, "")
 	case f.scratch:
 		return workspace.Resolve(filepath.Join(allowed[0], id), allowed, true)
 	}
@@ -1208,8 +1212,8 @@ func deleteTaskCmd(a *app) *cobra.Command {
 				return err
 			}
 			if !yes {
-				err := fmt.Errorf("this deletes task %s's transcript and agent state; re-run with --yes to confirm", tk.Label())
-				if err := a.confirm(err, "delete task "+tk.Label()+"?"); err != nil {
+				why := fmt.Errorf("this deletes task %s's transcript and agent state", tk.Label())
+				if err := a.confirm(why, "re-run with --yes to confirm", "delete task "+tk.Label()+"?"); err != nil {
 					return err
 				}
 			}

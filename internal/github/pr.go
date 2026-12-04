@@ -1,13 +1,13 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
+	"slices"
 	"strings"
+
+	"github.com/dethmasque/ackn4th/internal/gitcmd"
 )
 
 // PR is a draft pull request to open from a workspace.
@@ -25,45 +25,12 @@ type PR struct {
 	Files []string // workspace-relative paths to commit (changed or deleted)
 }
 
-// git runs git in dir.
+// git runs git in dir with gitcmd.Safe's flags: the workspace's hooks,
+// which agents may have written (husky keeps them in the work tree), never
+// run. Pathspecs are literal: a file an agent named ":(glob)**" is that
+// file, not every file.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", fmt.Errorf("git %s: %s", args[0], msg)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// Uncommitted counts the files in ws with changes git hasn't committed:
-// modified, added, deleted or untracked (ignored files don't count). The
-// workspace's own config can't run anything: fsmonitor and hooks are off.
-func Uncommitted(ctx context.Context, ws string) (int, error) {
-	out, err := git(ctx, ws, "-c", "core.fsmonitor=false", "-c", "core.hooksPath="+os.DevNull,
-		"status", "--porcelain=v1", "-z", "--untracked-files=all")
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	fields := strings.Split(out, "\x00")
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		if len(f) < 4 {
-			continue
-		}
-		n++
-		if f[0] == 'R' || f[0] == 'C' {
-			i++ // a rename or copy is followed by its old path
-		}
-	}
-	return n, nil
+	return gitcmd.Run(ctx, dir, slices.Concat(gitcmd.Safe, []string{"--literal-pathspecs"}, args)...)
 }
 
 // withGH runs a git command that talks to the remote with gh supplying
@@ -187,7 +154,9 @@ func DraftPR(ctx context.Context, ws string, pr PR) (string, error) {
 	if _, err := git(ctx, ws, append([]string{"add", "-A", "--"}, pr.Files...)...); err != nil {
 		return "", err
 	}
-	if _, err := git(ctx, ws, "commit", "-m", pr.Title, "-m", pr.Body); err != nil {
+	// Only these paths, whatever else is staged: the person's own work in
+	// progress stays theirs.
+	if _, err := git(ctx, ws, append([]string{"commit", "--only", "-m", pr.Title, "-m", pr.Body, "--"}, pr.Files...)...); err != nil {
 		return "", err
 	}
 	if _, err := withGH(ctx, ws, "push", "--set-upstream", "origin", pr.Branch); err != nil {

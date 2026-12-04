@@ -154,9 +154,32 @@ func TestFormBuildsTheTask(t *testing.T) {
 	// goes along.
 	f.repo, f.branch = newInput("acme/web"), newInput("feat/x")
 	f.workspace = newInput("/elsewhere")
-	if r, err := f.request(); err != nil || r.Repo != "acme/web" || r.Branch != "feat/x" {
+	if r, err := f.request(); err != nil || r.Repo != "acme/web" || r.Branch != "feat/x" || r.Reviewed != "" {
 		t.Errorf("repo request = %+v, %v", r, err)
 	}
+	// The host asks for its guidance to be read: the box shows, focused,
+	// and must be ticked; another repo or branch doesn't carry it.
+	f.launched(launchedMsg{err: &ReviewRequired{Repo: "acme/web", Branch: "feat/x", Files: []string{"AGENTS.md"}, Digest: "sha256:ab", Err: errors.New("read it")}})
+	if f.current().kind != "reviewed" {
+		t.Errorf("focus after ReviewRequired: %v", f.current())
+	}
+	if _, err := f.request(); err == nil || !strings.Contains(err.Error(), "AGENTS.md") {
+		t.Errorf("unticked: %v", err)
+	}
+	f.activate(field{kind: "reviewed"})
+	if r, err := f.request(); err != nil || r.Reviewed != "sha256:ab" {
+		t.Errorf("ticked: %+v %v", r, err)
+	}
+	f.branch = newInput("main")
+	if r, err := f.request(); err != nil || r.Reviewed != "" {
+		t.Errorf("another branch: %+v %v", r, err)
+	}
+	f.branch = newInput("feat/x")
+	f.repo = newInput("acme/other")
+	if r, err := f.request(); err != nil || r.Reviewed != "" {
+		t.Errorf("another repo: %+v %v", r, err)
+	}
+	f.review, f.reviewed = nil, false
 	f.repo, f.branch = newInput(""), newInput("")
 
 	// An untrusted workspace needs the box ticked.

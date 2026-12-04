@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/dethmasque/ackn4th/internal/agent"
 	"github.com/dethmasque/ackn4th/internal/event"
+	"github.com/dethmasque/ackn4th/internal/gitcmd"
 	"github.com/dethmasque/ackn4th/internal/notes"
 	"github.com/dethmasque/ackn4th/internal/onboard"
 	"github.com/dethmasque/ackn4th/internal/provider"
@@ -152,6 +154,60 @@ func withSkills(own, task []*skill.Skill) []*skill.Skill {
 	return out
 }
 
+// recordOrigin notes which commit the workspace is on as the task starts,
+// so the person can tell later which code the agents worked on and ran.
+func (r *Runner) recordOrigin(t *Task, dir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	t.Commit, t.Uncommitted = "", 0
+	c, err := gitcmd.Head(ctx, dir)
+	if err != nil {
+		return // not a git repository, or no commit yet
+	}
+	t.Commit = c
+	t.Uncommitted, _ = gitcmd.Uncommitted(ctx, dir)
+	r.emit(t, event.Event{Kind: event.Notice, Text: "the workspace is at " + t.Origin()})
+}
+
+// copySkillFiles copies the files agent i's skills brought into its
+// skills directory (Store.SkillsPath), one folder per skill, replacing an
+// earlier run's copy. It returns the folder ("" when no skill brought files), and the
+// skills as the agent gets them: one whose files can't be copied keeps its
+// text, with a notice, but no files.
+func (r *Runner) copySkillFiles(t *Task, i int, skills []*skill.Skill) (string, []*skill.Skill, error) {
+	dir, err := filepath.Abs(r.Store.SkillsPath(t.ID, i))
+	if err != nil {
+		return "", nil, err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return "", nil, err
+	}
+	out := slices.Clone(skills)
+	copied := false
+	for j, sk := range out {
+		if len(sk.Files) == 0 {
+			continue
+		}
+		err := os.MkdirAll(dir, 0o700)
+		if err == nil {
+			err = r.Skills.CopyFiles(sk.Name, filepath.Join(dir, sk.Name))
+		}
+		if err != nil {
+			os.RemoveAll(filepath.Join(dir, sk.Name))
+			r.emit(t, event.Event{Kind: event.Notice, Text: fmt.Sprintf("skill %s's files were left out for agent %d: %v", sk.Name, i+1, err)})
+			c := *sk
+			c.Files = nil
+			out[j] = &c
+			continue
+		}
+		copied = true
+	}
+	if !copied {
+		return "", out, nil
+	}
+	return dir, out, nil
+}
+
 // setup builds the agents, their tools and the shared state.
 func (r *Runner) setup(t *Task) (*run, error) {
 	rn := &run{r: r, t: t}
@@ -182,6 +238,7 @@ func (r *Runner) setup(t *Task) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.recordOrigin(t, dir)
 	// A read-only view for snapshots and the brief, and the project's notes.
 	if rn.view, err = workspace.Open(dir, nil, r.MaxFileBytes); err != nil {
 		return nil, err
@@ -208,7 +265,17 @@ func (r *Runner) setup(t *Task) (*run, error) {
 		rn.close()
 		return nil, err
 	}
-	rn.tools = tools.Specs(tools.SpecOptions{Team: len(t.Agents) > 1, Commands: r.Commands})
+	// Skills' files: a fresh copy for each agent at every start, so a run
+	// keeps the files it started with, as it keeps the skills' text.
+	anyFiles := false
+	for i := range team {
+		if team[i].SkillDir, team[i].Skills, err = r.copySkillFiles(t, i, team[i].Skills); err != nil {
+			rn.close()
+			return nil, err
+		}
+		anyFiles = anyFiles || team[i].SkillDir != ""
+	}
+	rn.tools = tools.Specs(tools.SpecOptions{Team: len(t.Agents) > 1, Commands: r.Commands, SkillFiles: anyFiles})
 
 	tm := &tools.Team{
 		Members: members,
@@ -256,6 +323,18 @@ func (r *Runner) setup(t *Task) (*run, error) {
 			Workspace: dir, Scratch: r.Store.ScratchPath(t.ID, i),
 			ReadOnly: rn.roles[i].ReadOnly(), Hide: r.Hide,
 		}
+		var skillFiles *workspace.Workspace
+		if d := team[i].SkillDir; d != "" {
+			// Readable to the agent's commands, never writable, and outside
+			// scratch: a script can't change what the next one runs, nor
+			// swap the folder for a link read_skill_file would follow.
+			box.Fixed = []string{d}
+			if skillFiles, err = workspace.Open(d, nil, r.MaxFileBytes); err != nil {
+				rn.close()
+				return nil, err
+			}
+			rn.closer = append(rn.closer, skillFiles.Close)
+		}
 		var cmds *tools.Commands
 		if r.Commands != nil {
 			box.Network = r.Commands.Network
@@ -269,7 +348,7 @@ func (r *Runner) setup(t *Task) (*run, error) {
 		rn.agents = append(rn.agents, &agent.Agent{
 			Index: n, Role: rn.roles[i], Provider: p, Session: sess,
 			Exec: &tools.Executor{
-				WS: ws, Notes: rn.book, Team: tm, Self: n, Commands: cmds,
+				WS: ws, Notes: rn.book, Team: tm, Self: n, Commands: cmds, SkillFiles: skillFiles,
 				Author: fmt.Sprintf("%s (%s, task %s)", spec.Role, spec.Provider, t.ID),
 			},
 			MaxSteps: r.MaxSteps, Solo: len(t.Agents) == 1, Authorize: func() error { return rn.authorize(spec.Provider) },

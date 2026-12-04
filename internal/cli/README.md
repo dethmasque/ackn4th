@@ -32,7 +32,7 @@ elsewhere.
 | `roles [name]` | List [roles](../../roles/README.md) or show one |
 | `roles add <name>` / `roles edit <name>` / `roles import <file\|url>…` / `roles remove <name>` | Write your own roles, edit any (an edited built-in becomes yours), import role files, or remove yours ([roles](../../roles/README.md#your-own-roles)) |
 | `skills [name]` | List your [skills](../skill/README.md) and the roles using each, or show one |
-| `skills import <file\|url>…` / `skills add <name>` / `skills edit <name>` / `skills remove <name>` | Copy skill files into your library (never re-fetched), write or edit one, or remove one ([skills](../skill/README.md#the-library)) |
+| `skills import <file\|folder\|url>…` / `skills add <name>` / `skills edit <name>` / `skills remove <name>` | Copy skills, with their folders' files, into your library (never re-fetched), write or edit one, or remove one ([skills](../skill/README.md#the-library)) |
 | `skills attach <skill> <role>…` / `skills detach <skill> <role>…` | Give roles a skill for good, or take it off ([skills](../skill/README.md#attached-to-a-role-for-good)) |
 | `skills attach <skill> --task <task>` / `skills detach <skill> --task <task>` | Give one task's agents a skill, or take it off, from its next resume or follow-up ([skills](../skill/README.md#attached-to-a-task-for-that-task)) |
 | `config` / `config init` | Show the effective [config](../config/README.md) / write defaults |

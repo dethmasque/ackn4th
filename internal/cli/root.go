@@ -17,6 +17,7 @@ import (
 
 	"github.com/dethmasque/ackn4th/internal/auth"
 	"github.com/dethmasque/ackn4th/internal/config"
+	"github.com/dethmasque/ackn4th/internal/gitcmd"
 	"github.com/dethmasque/ackn4th/internal/provider"
 	"github.com/dethmasque/ackn4th/internal/provider/claude"
 	"github.com/dethmasque/ackn4th/internal/provider/claudecode"
@@ -76,6 +77,9 @@ func (a *app) load() error {
 		return err
 	}
 	a.store = task.NewStore(data)
+	if cfgDir, err := config.Dir(); err == nil {
+		gitcmd.Hide = []string{cfgDir, data} // what git in a workspace mustn't read
+	}
 	a.ledger = &spend.Ledger{Dir: filepath.Join(data, "spend")}
 	a.tips = tips.Load(data, cfg.Tips)
 	return nil

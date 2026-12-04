@@ -34,6 +34,8 @@ const (
 	RunCommand  = "run_command"
 	AddTodo     = "add_user_todo"
 	ResolveTodo = "resolve_user_todo"
+	// ReadSkillFile reads the files an agent's skills brought.
+	ReadSkillFile = "read_skill_file"
 )
 
 func obj(required []string, props map[string]any) map[string]any {
@@ -99,6 +101,16 @@ var (
 			}),
 		},
 	}
+	skillFileSpec = provider.ToolSpec{
+		Name: ReadSkillFile,
+		Description: "Read a file one of your skills brought with it (a script, a reference, a template), or list a skill's files. These files are outside the workspace and read-only: the Your skills section says which skills have files and where they are. " +
+			"For a large file, read a window of lines with offset and limit.",
+		Schema: obj([]string{"path"}, map[string]any{
+			"path":   str("The skill's name, then the file's path in it, e.g. release-notes/references/style.md. The skill's name alone, or a folder in it, lists its files."),
+			"offset": num("1-based line number to start at. Optional."),
+			"limit":  num("Maximum number of lines to return. Optional."),
+		}),
+	}
 	notesSpec = provider.ToolSpec{
 		Name: UpdateNotes,
 		Description: "Write a section of the shared project notes. Every agent on every future task in this workspace reads the notes when it joins, so they are how the team's knowledge outlives this conversation. " +
@@ -150,6 +162,8 @@ type SpecOptions struct {
 	Team bool // message_teammate
 	// Commands enables run_command, with commands confined as described.
 	Commands *CommandPolicy
+	// SkillFiles adds read_skill_file: some agent's skills brought files.
+	SkillFiles bool
 }
 
 // CommandPolicy is how agents' shell commands are confined.
@@ -179,13 +193,17 @@ func (p *CommandPolicy) spec() provider.ToolSpec {
 	}
 }
 
-// Specs returns the tools: file tools, run_command when enabled,
+// Specs returns the tools: file tools, read_skill_file when skills
+// brought files, run_command when enabled,
 // update_notes, message_teammate when there is a team, the to-do tools and
 // declare_done. Every agent on a task gets the same list, read-only roles
 // included (the workspace refuses their writes), because tools are the
 // start of the cached prompt prefix that agents on the same model share.
 func Specs(o SpecOptions) []provider.ToolSpec {
 	out := append([]provider.ToolSpec{}, readSpecs...)
+	if o.SkillFiles {
+		out = append(out, skillFileSpec)
+	}
 	out = append(out, writeSpecs...)
 	if o.Commands != nil {
 		out = append(out, o.Commands.spec())
@@ -266,6 +284,9 @@ type Executor struct {
 	Self int
 	// Commands runs run_command; nil leaves agents without it.
 	Commands *Commands
+	// SkillFiles is a read-only view of the copy of this agent's skills'
+	// files, one folder per skill; nil when they brought none.
+	SkillFiles *workspace.Workspace
 
 	// seen maps a path to the hash of the contents this conversation has
 	// verbatim (last read or written), so an unchanged file is not sent to
@@ -409,6 +430,48 @@ func Summarize(call provider.ToolCall) string {
 	return p
 }
 
+// readSkillFile reads one of the agent's skills' files, or lists a
+// folder of them.
+func (e *Executor) readSkillFile(call provider.ToolCall) Result {
+	var in struct {
+		Path   string `json:"path"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
+	}
+	if err := decode(call.Input, &in, "path"); err != nil {
+		return fail("%v", err)
+	}
+	if e.SkillFiles == nil {
+		return fail("none of your skills brought files")
+	}
+	p := strings.Trim(key(in.Path), "/")
+	if p == "." || p == "" {
+		return fail("name a skill, then a file in it, e.g. release-notes/references/style.md")
+	}
+	text, err := e.SkillFiles.ReadFile(p, in.Offset, in.Limit)
+	if err != nil {
+		// A folder: list it.
+		entries, truncated, lerr := e.SkillFiles.List(p, 6, maxListEntries)
+		if lerr != nil || len(entries) == 0 {
+			return fail("%v", err) // not a folder: say why the file can't be read
+		}
+		var b strings.Builder
+		for _, en := range entries {
+			if !en.IsDir {
+				fmt.Fprintf(&b, "%s  (%s)\n", en.Path, ui.Bytes(int(en.Size)))
+			}
+		}
+		if truncated {
+			fmt.Fprintf(&b, "… truncated at %d entries; list a subfolder for more\n", maxListEntries)
+		}
+		return Result{Content: b.String(), Summary: fmt.Sprintf("%d entries", len(entries))}
+	}
+	if text == "" {
+		text = "(empty file)"
+	}
+	return Result{Content: text, Summary: fmt.Sprintf("%d lines", strings.Count(text, "\n"))}
+}
+
 func fail(format string, args ...any) Result {
 	msg := fmt.Sprintf(format, args...)
 	return Result{Content: "Error: " + msg, IsError: true, Summary: msg}
@@ -500,6 +563,9 @@ func (e *Executor) Run(ctx context.Context, call provider.ToolCall) Result {
 			text = "(empty file)"
 		}
 		return Result{Content: text, Summary: fmt.Sprintf("%d lines", lines)}
+
+	case ReadSkillFile:
+		return e.readSkillFile(call)
 
 	case SearchFiles:
 		var in struct {
