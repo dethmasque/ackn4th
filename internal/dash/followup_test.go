@@ -146,17 +146,18 @@ func TestFollowUpPicksSkills(t *testing.T) {
 	f := m.form
 	f.focusOn(field{kind: "skills"})
 	press(m, "enter")
-	if f.drop == nil || len(f.drop.choices) != 3 {
-		t.Fatalf("enter should open the picker with the library and the missing skill: %+v", f.drop)
+	d := f.skillPicker().drop
+	if d == nil || len(d.choices) != 3 {
+		t.Fatalf("enter should open the picker with the library and the missing skill: %+v", d)
 	}
 	checkScreen(t, m, [2]int{120, 40}, "OWASP Top 10")
 	checkScreen(t, m, [2]int{120, 40}, "not in your library")
 	press(m, "esc")
-	if f.drop != nil || f.skills.String() != "gone, go-style" {
+	if f.skillPicker().drop != nil || f.skills.String() != "gone, go-style" {
 		t.Fatalf("esc should change nothing: %q", f.skills.String())
 	}
 	press(m, "enter", "space", "down", "space", "down", "space", "enter") // detach go-style, attach owasp-audit, detach gone
-	if f.drop != nil || f.skills.String() != "owasp-audit" {
+	if f.skillPicker().drop != nil || f.skills.String() != "owasp-audit" {
 		t.Fatalf("skills = %q", f.skills.String())
 	}
 	press(m, "enter", "space", "enter") // attach go-style again: after the ones kept

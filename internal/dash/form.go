@@ -232,8 +232,9 @@ type form struct {
 	repo      input
 	branch    input
 	rounds    input
-	cost      input // the spending cap, in dollars
-	skills    input // the task's skills, comma-separated
+	cost      input       // the spending cap, in dollars
+	skills    input       // the task's skills, comma-separated
+	picker    skillsField // the skills field and its library picker
 	trust     bool
 	// review is the host's ReviewRequired for the repo, and reviewed the
 	// box ticked in answer.
@@ -279,6 +280,7 @@ type followUpMsg struct{ r *resumeReq }
 // newFollowUpForm is the form for a follow-up to t.
 func newFollowUpForm(opt *Options, t *task.Task) *form {
 	f := &form{opt: opt, team: t, skills: newInput(strings.Join(t.Skills, ", "))}
+	f.skillPicker().in = &f.skills
 	for _, a := range t.Agents {
 		f.agents = append(f.agents, agentRow{role: a.Role, provider: a.Provider, model: a.Model, effort: a.Effort})
 	}
@@ -500,6 +502,9 @@ func (f *form) key(k string) (cmd tea.Cmd, done bool) {
 		f.help = false
 		return nil, false
 	}
+	if f.skillPicker().key(k) {
+		return nil, false
+	}
 	if f.drop != nil {
 		f.dropKey(k)
 		return nil, false
@@ -638,7 +643,7 @@ func (f *form) activate(cur field) (tea.Cmd, bool) {
 
 // paste inserts pasted text into the focused text field.
 func (f *form) paste(s string) {
-	if f.drop != nil || f.busy {
+	if f.drop != nil || f.skillPicker().drop != nil || f.busy {
 		return
 	}
 	cur := f.current()
@@ -663,28 +668,50 @@ func (f *form) paste(s string) {
 	f.focusOn(cur)
 }
 
+// skillPicker is the form's skills field, bound to its input. It is bound
+// here rather than in each constructor so a form built any way has one.
+func (f *form) skillPicker() *skillsField {
+	f.picker.in = &f.skills
+	return &f.picker
+}
+
+// openDrop is the dropdown showing right now: the skills picker's, or the
+// field's own list.
+func (f *form) openDrop() *dropdown {
+	if d := f.skillPicker().drop; d != nil {
+		return d
+	}
+	return f.drop
+}
+
 // openSkills shows the skills picker: the library's skills, with the
 // task's ticked, and any the field names that the library lacks, so they
 // can be taken off too.
 func (f *form) openSkills() {
-	d := &dropdown{owner: field{kind: "skills"}, multi: map[int]bool{}}
-	if f.opt.Skills != nil {
-		d.choices = f.opt.Skills()
+	if err := f.skillPicker().open(f.opt.Skills); err != nil {
+		f.err = err.Error()
 	}
-	have := skill.SplitNames(f.skills.String())
+}
+
+// skillsDropdown builds the skills picker: the library's skills, with have
+// ticked, and any name in have the library lacks, so it can be taken off too.
+func skillsDropdown(lib func() []Choice, have []string) (*dropdown, error) {
+	d := &dropdown{owner: field{kind: "skills"}, multi: map[int]bool{}}
+	if lib != nil {
+		d.choices = lib()
+	}
 	for _, name := range have {
 		if !slices.ContainsFunc(d.choices, func(c Choice) bool { return c.Value == name }) {
 			d.choices = append(d.choices, Choice{Value: name, Note: "not in your library"})
 		}
 	}
 	if len(d.choices) == 0 {
-		f.err = skill.ErrEmpty.Error()
-		return
+		return nil, skill.ErrEmpty
 	}
 	for i, c := range d.choices {
 		d.multi[i] = slices.Contains(have, c.Value)
 	}
-	f.drop = d
+	return d, nil
 }
 
 // unknownSkills reports skills the library lacks, among those not in had
@@ -711,11 +738,11 @@ func (f *form) unknownSkills(skills, had []string) error {
 	return fmt.Errorf("no skills %s in your library: ⏎ on Skills lists what's there", strings.Join(missing, ", "))
 }
 
-// pickSkills sets the skills field from the picker's ticks: the skills it
-// had keep their order, and new ones follow.
-func (f *form) pickSkills(d *dropdown) {
+// pickSkillsInto sets a comma-separated skills field from the picker's
+// ticks: the skills it had keep their order, and new ones follow.
+func pickSkillsInto(cur string, d *dropdown) string {
 	var out []string
-	for _, name := range skill.SplitNames(f.skills.String()) {
+	for _, name := range skill.SplitNames(cur) {
 		if i := slices.IndexFunc(d.choices, func(c Choice) bool { return c.Value == name }); i >= 0 && d.multi[i] && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
@@ -725,7 +752,7 @@ func (f *form) pickSkills(d *dropdown) {
 			out = append(out, c.Value)
 		}
 	}
-	f.skills = newInput(strings.Join(out, ", "))
+	return strings.Join(out, ", ")
 }
 
 // open shows the dropdown for an agent field.
@@ -820,11 +847,6 @@ func (f *form) dropKey(k string) {
 func (f *form) choose() {
 	d := f.drop
 	f.drop = nil
-	if d.owner.kind == "skills" {
-		f.pickSkills(d)
-		f.err = ""
-		return
-	}
 	a := &f.agents[d.owner.agent]
 	v := d.choices[d.idx].Value
 	switch d.owner.kind {
@@ -1054,7 +1076,9 @@ func agentCols(inner int) cols {
 func (f *form) render(m *model, w, maxH int) string {
 	inner := w - 4
 	cur := f.current()
-	focused := func(kind string, agent int) bool { return cur.kind == kind && cur.agent == agent && f.drop == nil }
+	focused := func(kind string, agent int) bool {
+		return cur.kind == kind && cur.agent == agent && f.drop == nil && f.skillPicker().drop == nil
+	}
 	label := func(s string) string { return bold(pLime(s)) }
 	c := agentCols(inner)
 
@@ -1155,37 +1179,39 @@ func (f *form) renderTeamHead(add func(...string), lines *[]string, inner int, f
 		pDim(fit("Change a role, effort or skill freely; a new model starts that agent afresh.", inner)))
 }
 
+// skillsHint says what an empty skills field offers: the library's skills
+// by name, or that there is no library to pick from. The new-task form and
+// the role editor both show it, so the two fields say the same thing.
+func skillsHint(lib func() []Choice) string {
+	if lib == nil {
+		return "none · ⏎ picks from your library"
+	}
+	var names []string
+	for _, c := range lib() {
+		names = append(names, c.Value)
+	}
+	if len(names) == 0 {
+		return "none · your skill library is empty (ackn4th skills import)"
+	}
+	return "none · ⏎ picks from your library: " + strings.Join(names, ", ")
+}
+
 // skillsRow adds the task's skills field: when empty and not being typed
 // in, a hint naming the library's skills. An open skills picker hangs
 // under it.
 func (f *form) skillsRow(add func(...string), lines *[]string, inner int, focused bool) {
 	w := inner - 11
-	if focused && f.drop == nil {
+	if focused && f.skillPicker().drop == nil {
 		w -= 14
 	}
-	field := textField(f.skills, w, focused)
-	if f.skills.String() == "" && !focused {
-		hint := "none · ⏎ picks from your library"
-		if f.opt.Skills != nil {
-			var names []string
-			for _, c := range f.opt.Skills() {
-				names = append(names, c.Value)
-			}
-			if len(names) > 0 {
-				hint = "none · ⏎ picks from your library: " + strings.Join(names, ", ")
-			} else {
-				hint = "none · your skill library is empty (ackn4th skills import)"
-			}
-		}
-		field = onp(bg3)(fill(" "+pFaint(ansi.Truncate(hint, w-2, "…")), w, bg3))
-	}
-	if focused && f.drop == nil {
+	field := f.skillPicker().field(f.opt.Skills, w, focused)
+	if focused && f.skillPicker().drop == nil {
 		field += pDim(fit("  ⏎ pick list", 14))
 	}
 	add(pDim("SKILLS     ") + field)
-	if f.drop != nil && f.drop.owner.kind == "skills" {
+	if d := f.skillPicker().drop; d != nil {
 		// +2: the panel's border and margin.
-		f.drop.x, f.drop.y, f.drop.w = 11+2, len(*lines), min(64, inner-11)
+		d.x, d.y, d.w = 11+2, len(*lines), min(64, inner-11)
 	}
 }
 
@@ -1298,7 +1324,9 @@ func (f *form) renderAgents(add func(...string), lines *[]string, inner int, c c
 // renderEnd is the form's tips, errors and buttons, and the panel.
 func (f *form) renderEnd(m *model, lines []string, inner, w int, cur field) string {
 	add := func(s ...string) { lines = append(lines, s...) }
-	focused := func(kind string, agent int) bool { return cur.kind == kind && cur.agent == agent && f.drop == nil }
+	focused := func(kind string, agent int) bool {
+		return cur.kind == kind && cur.agent == agent && f.drop == nil && f.skillPicker().drop == nil
+	}
 
 	// The cache tip, any error, then the actions.
 	switch g := f.groups(); {
@@ -1314,7 +1342,7 @@ func (f *form) renderEnd(m *model, lines []string, inner, w int, cur field) stri
 		add(pRed("✗ "+f.err), pAmber("  press ")+pill("ctrl+l", amber, bg0)+pAmber(" to sign in to "+strings.Join(f.login, " and ")+"; you come right back here"))
 	case f.err != "":
 		add(pRed("✗ "+f.err), "")
-	case f.drop == nil && fieldTips[cur.kind] != "":
+	case f.drop == nil && f.skillPicker().drop == nil && fieldTips[cur.kind] != "":
 		add(pLime("› ")+pDim(fit(fieldTips[cur.kind], inner-3)), "")
 	default:
 		add("", "")
@@ -1339,6 +1367,9 @@ func (f *form) renderEnd(m *model, lines []string, inner, w int, cur field) stri
 	}
 	if f.drop != nil {
 		f.drop.y++ // the panel's top border
+	}
+	if f.skillPicker().drop != nil {
+		f.skillPicker().drop.y++ // the panel's top border
 	}
 	if f.message {
 		return panel("MESSAGE “"+ansi.Truncate(f.team.Title(), w-30, "…")+"”", pDim("esc closes · ctrl+s sends"), lines, w, len(lines)+2, true, bg2)
@@ -1698,7 +1729,7 @@ func (m *model) drawForm(lines []string) string {
 	m.form.x, m.form.y = x, y
 	shadow(lines, x, y, fw, bh, m.w)
 	overlayAt(lines, block, x, y, m.w)
-	if d := m.form.drop; d != nil {
+	if d := m.form.openDrop(); d != nil {
 		field := y + d.y - 1 // the row the dropdown belongs to
 		below := m.h - 2 - (field + 1) - 2
 		above := field - 2
@@ -1729,9 +1760,9 @@ func (m *model) formFooter() string {
 	if m.form.team != nil {
 		keys = [][2]string{{"tab", "next"}, {"↑↓←→", "move"}, {"⏎", "new line · open a list"}, {"ctrl+s", "run it"}, {"esc", "cancel"}}
 	}
-	if m.form.drop != nil {
+	if d := m.form.openDrop(); d != nil {
 		keys = [][2]string{{"↑↓", "move"}, {"a-z", "jump"}, {"⏎", "choose"}, {"esc", "close"}}
-		if m.form.drop.multi != nil {
+		if d.multi != nil {
 			keys = [][2]string{{"↑↓", "move"}, {"space", "pick several: one agent plays them all"}, {"⏎", "done"}, {"esc", "cancel"}}
 		}
 	}

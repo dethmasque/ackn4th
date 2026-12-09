@@ -69,8 +69,12 @@ type roleEditor struct {
 	fields  [rePrompt + 1]input
 	focus   int
 	err     string
-	replace bool // ctrl+s again replaces an existing role
+	replace bool        // ctrl+s again replaces an existing role
+	skills  skillsField // the skills field and its library picker
 }
+
+// roleLabelW is the width of the editor's field labels.
+const roleLabelW = 16
 
 type roleImport struct {
 	src     input
@@ -132,6 +136,7 @@ func newRoleEditor(r *role.Role, isNew bool) *roleEditor {
 	e.fields[reSummary] = newInput(r.Summary)
 	e.fields[reExpertise] = newInput(strings.Join(r.Expertise, ", "))
 	e.fields[reSkills] = newInput(strings.Join(r.Skills, ", "))
+	e.skills.in = &e.fields[reSkills]
 	e.fields[reWritable] = newInput(strings.Join(r.Writable, ", "))
 	e.fields[rePrompt] = newInput(r.Prompt)
 	e.fields[rePrompt].cur = 0 // instructions are read from the top
@@ -230,6 +235,10 @@ func (m *model) roleEditKey(k string) {
 	if k != "ctrl+s" {
 		e.replace = false
 	}
+	if e.skills.key(k) {
+		e.err = ""
+		return
+	}
 	switch k {
 	case "esc":
 		v.edit = nil
@@ -260,6 +269,12 @@ func (m *model) roleEditKey(k string) {
 			return
 		case reSave:
 			m.saveRole()
+			return
+		}
+		if k == "enter" && e.focus == reSkills {
+			if err := e.skills.open(m.opt.Skills); err != nil {
+				e.err = err.Error()
+			}
 			return
 		}
 		if k == "enter" && e.focus != rePrompt {
@@ -410,6 +425,25 @@ func (m *model) drawRoles(lines []string) string {
 	x, y := (m.w-w-2)/2, max(0, (m.h-1-h-1)/2)
 	shadow(lines, x, y, w, h, m.w)
 	overlayAt(lines, box, x, y, m.w)
+	if e := v.edit; e != nil && e.skills.drop != nil {
+		d := e.skills.drop
+		d.w = min(inner-roleLabelW, 64)
+		field := y + 1 + e.skills.dropRow // the line the skills field is on
+		below := m.h - 2 - (field + 1) - 2
+		above := field - 2
+		rows := min(len(d.choices), 10)
+		dy := field + 1
+		if below < min(rows, 5) && above > below {
+			rows = min(rows, above)
+			dy = field - rows - 2
+		} else {
+			rows = min(rows, max(1, below))
+		}
+		dx := min(x+2+roleLabelW, m.w-d.w-2)
+		block := d.box(rows)
+		shadow(lines, dx, dy, d.w, rows+2, m.w)
+		overlayAt(lines, block, dx, dy, m.w)
+	}
 	lines[len(lines)-1] = m.footer()
 	return strings.Join(lines, "\n")
 }
@@ -460,11 +494,18 @@ func (m *model) drawRoleList(add func(...string), inner int) {
 
 func (m *model) drawRoleEditor(add func(...string), inner int) string {
 	e := m.roles.edit
+	// count the editor's own lines, so the picker knows which one the
+	// skills field is on
+	line, emit := 0, add
+	add = func(s ...string) {
+		emit(s...)
+		line += len(s)
+	}
 	title := "NEW ROLE"
 	if !e.isNew {
 		title = "EDIT ROLE " + strings.ToUpper(e.fields[reName].String())
 	}
-	labelW := 16
+	labelW := roleLabelW
 	row := func(i int, hint string) {
 		label := bold(pLime(fit(strings.ToUpper(roleFieldNames[i]), labelW)))
 		fw := inner - labelW
@@ -476,6 +517,10 @@ func (m *model) drawRoleEditor(add func(...string), inner int) string {
 		if e.focus != i {
 			in.cur = 0 // show the start of a long value
 		}
+		if i == reSkills {
+			add(label + e.skills.field(m.opt.Skills, fw, e.focus == i))
+			return
+		}
 		add(label + textField(in, fw, e.focus == i))
 		if hint != "" {
 			add(strings.Repeat(" ", labelW) + pFaint(fit(hint, fw)))
@@ -486,7 +531,8 @@ func (m *model) drawRoleEditor(add func(...string), inner int) string {
 	row(reTitle, "")
 	row(reSummary, "")
 	row(reExpertise, "labels for people, comma-separated, e.g. Go, API design · agents don't see them")
-	row(reSkills, "skills from your library (ackn4th skills), comma-separated · every agent with the role follows them")
+	e.skills.dropRow = line
+	row(reSkills, "skills from your library (ackn4th skills) · ⏎ picks them · every agent with the role follows them")
 	row(reWritable, "globs, comma-separated, e.g. src/**, *.md · empty = read-only · ** = everything")
 	add("", bold(pLime("INSTRUCTIONS"))+pDim("   what the agent should do and care about · enter adds a line"))
 	pw := inner - 2
