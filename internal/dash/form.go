@@ -1356,13 +1356,15 @@ func cmpOr(s, def string) string {
 	return s
 }
 
-// promptLine moves the prompt's cursor to the wrapped line above or
-// below, keeping its column; it reports false on the first or last line,
-// where the arrow keys move between fields instead.
 func (f *form) promptLine(up bool) bool {
-	in := &f.prompt
-	spans := softWrap(in.r, max(f.promptW, 8)-1)
-	at := cursorLine(*in, max(f.promptW, 8))
+	return f.prompt.moveWrappedLine(max(f.promptW, 8), up)
+}
+
+// moveWrappedLine moves the cursor to the wrapped line above or below,
+// keeping its column. It reports false when there is no line in that direction.
+func (in *input) moveWrappedLine(width int, up bool) bool {
+	spans := softWrap(in.r, width-1)
+	at := cursorLine(*in, width)
 	to := at + 1
 	if up {
 		to = at - 1

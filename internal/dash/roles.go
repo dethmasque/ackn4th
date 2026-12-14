@@ -235,21 +235,23 @@ func (m *model) roleEditKey(k string) {
 		v.edit = nil
 		return
 	case "tab", "down":
-		if k == "tab" || e.focus != rePrompt {
-			e.focus = (e.focus + 1) % (reSave + 1)
-			if !e.isNew && e.focus == reName {
-				e.focus = reTitle
-			}
+		if k == "down" && e.focus == rePrompt && e.fields[rePrompt].moveWrappedLine(m.rolePromptWidth(), false) {
 			return
 		}
+		e.focus = (e.focus + 1) % (reSave + 1)
+		if !e.isNew && e.focus == reName {
+			e.focus = reTitle
+		}
+		return
 	case "shift+tab", "up":
-		if k == "shift+tab" || e.focus != rePrompt {
-			e.focus = (e.focus - 1 + reSave + 1) % (reSave + 1)
-			if !e.isNew && e.focus == reName {
-				e.focus = reSave
-			}
+		if k == "up" && e.focus == rePrompt && e.fields[rePrompt].moveWrappedLine(m.rolePromptWidth(), true) {
 			return
 		}
+		e.focus = (e.focus - 1 + reSave + 1) % (reSave + 1)
+		if !e.isNew && e.focus == reName {
+			e.focus = reSave
+		}
+		return
 	case "ctrl+s":
 		m.saveRole()
 		return
@@ -382,10 +384,20 @@ func (v *rolesView) typingRole() (string, bool) {
 	return "", false
 }
 
+const rolePanelPadding = 4
+
+func (m *model) rolePanelWidth() int {
+	return min(104, m.w-6)
+}
+
+func (m *model) rolePromptWidth() int {
+	return m.rolePanelWidth() - rolePanelPadding - 2
+}
+
 func (m *model) drawRoles(lines []string) string {
 	v := m.roles
-	w := min(104, m.w-6)
-	inner := w - 4
+	w := m.rolePanelWidth()
+	inner := w - rolePanelPadding
 	var out []string
 	add := func(s ...string) {
 		for _, l := range s {
@@ -489,7 +501,7 @@ func (m *model) drawRoleEditor(add func(...string), inner int) string {
 	row(reSkills, "skills from your library (ackn4th skills), comma-separated · every agent with the role follows them")
 	row(reWritable, "globs, comma-separated, e.g. src/**, *.md · empty = read-only · ** = everything")
 	add("", bold(pLime("INSTRUCTIONS"))+pDim("   what the agent should do and care about · enter adds a line"))
-	pw := inner - 2
+	pw := m.rolePromptWidth()
 	prompt := e.fields[rePrompt]
 	if e.focus != rePrompt {
 		prompt.cur = 0

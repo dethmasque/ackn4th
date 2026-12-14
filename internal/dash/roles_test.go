@@ -61,7 +61,7 @@ func typeText(m *model, s string) {
 func key(m *model, k string) tea.Cmd {
 	codes := map[string]tea.Key{
 		"tab": {Code: tea.KeyTab}, "enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape},
-		"down": {Code: tea.KeyDown}, "ctrl+s": {Code: 's', Mod: tea.ModCtrl}, "R": {Code: 'r', Text: "R", Mod: tea.ModShift},
+		"up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "ctrl+s": {Code: 's', Mod: tea.ModCtrl}, "R": {Code: 'r', Text: "R", Mod: tea.ModShift},
 	}
 	k2, ok := codes[k]
 	if !ok {
@@ -69,6 +69,41 @@ func key(m *model, k string) tea.Cmd {
 	}
 	_, cmd := m.Update(tea.KeyPressMsg(k2))
 	return cmd
+}
+
+func TestRoleInstructionsArrowNavigation(t *testing.T) {
+	var launched []NewTask
+	opt := formOptions(task.NewStore(t.TempDir()), &launched)
+	opt.RoleAdmin, _ = roleAdmin(t)
+	m := newModel(opt)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+	key(m, "R")
+	key(m, "e")
+	e := m.roles.edit
+	e.focus = rePrompt
+	e.fields[rePrompt] = newInput(strings.Repeat("x", 100) + "\nshort")
+	e.fields[rePrompt].cur = 1
+
+	expect := func(focus, cursor int) {
+		t.Helper()
+		if e.focus != focus || e.fields[rePrompt].cur != cursor {
+			t.Errorf("focus and cursor = (%d, %d), want (%d, %d)", e.focus, e.fields[rePrompt].cur, focus, cursor)
+		}
+	}
+	key(m, "down")
+	expect(rePrompt, 68) // same column on the wrapped part of the first line
+	key(m, "down")
+	expect(rePrompt, 102)
+	key(m, "down")
+	expect(reCancel, 102)
+	key(m, "up")
+	expect(rePrompt, 102)
+	key(m, "up")
+	expect(rePrompt, 68)
+	key(m, "up")
+	expect(rePrompt, 1)
+	key(m, "up")
+	expect(reWritable, 1)
 }
 
 func TestRolesScreen(t *testing.T) {
